@@ -804,3 +804,27 @@
   .help-agent-grid,
   .help-shot-grid { grid-template-columns: 1fr; }
 }
+
+/* === System Map edges === */
+.system-map-edges {
+  overflow: visible;
+}
+
+.system-edge {
+  stroke-width: 1.5;
+  fill: none;
+  transition: stroke 0.3s, stroke-dasharray 0.3s;
+}
+
+.edge-idle {
+  stroke: var(--hairline-strong, #d4d4d8);
+  stroke-dasharray: 4 4;
+  opacity: 0.5;
+}
+
+.edge-active {
+  stroke: #2563eb;
+  stroke-dasharray: none;
+  opacity: 0.8;
+  filter: drop-shadow(0 0 2px rgba(37, 99, 235, 0.3));
+}

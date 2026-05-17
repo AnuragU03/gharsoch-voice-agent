@@ -528,7 +528,7 @@
   cursor: pointer; transition: box-shadow 0.15s, transform 0.1s;
 }
 .lcard:hover { box-shadow: var(--shadow-1); }
-.lcard:active { transform: scale(0.99); }
+.lcard:active { opacity: 0.95; }
 .lcard-name { font-size: 13px; font-weight: 500; }
 .lcard-meta { font-size: 11.5px; color: var(--ink-3); margin-top: 3px; }
 .lcard-tags { display: flex; gap: 4px; margin-top: 8px; flex-wrap: wrap; }

@@ -7,6 +7,7 @@ import {
   PointerSensor,
   useSensor,
   useSensors,
+  closestCorners,
   type DragEndEvent,
   type DragStartEvent,
 } from '@dnd-kit/core'
@@ -175,7 +176,7 @@ export function LeadPipelineSection({
           </div>
         </div>
       ) : (
-        <DndContext sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
+        <DndContext sensors={sensors} collisionDetection={closestCorners} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
           <div className={cn('kanban', isPending && 'opacity-90')}>
             {STAGES.map((stage) => (
               <KanbanColumn key={stage.id} id={stage.id} title={stage.label} count={columns[stage.id].length}>

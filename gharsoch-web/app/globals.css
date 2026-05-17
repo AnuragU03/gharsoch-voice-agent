@@ -336,7 +336,7 @@
 .tab.active { color: var(--ink); border-bottom-color: var(--ink); font-weight: 500; }
 
 /* ========== AGENTS ========== */
-.agents { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-bottom: 26px; }
+.agents { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-bottom: 26px; align-items: start; }
 .agent {
   background: var(--surface);
   border: 1px solid var(--hairline);

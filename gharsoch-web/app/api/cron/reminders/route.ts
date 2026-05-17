@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { runAgent } from '@/lib/runAgent'
 import { ObjectId } from 'mongodb'
+import { leadHasRecentOutboundCall } from '@/lib/services/callService'
 
 export const dynamic = 'force-dynamic'
 
@@ -82,6 +83,7 @@ export async function POST(request: NextRequest) {
         let triggeredCount = 0
         let skippedDnd = 0
         const call_details: Array<Record<string, any>> = []
+        const skippedReminders: Array<{ lead_id: string; reason: string }> = []
 
         for (const appt of dueAppointments as any[]) {
           // Fetch linked lead and property via ctx.db (logged automatically)
@@ -105,6 +107,20 @@ export async function POST(request: NextRequest) {
             skippedDnd++
             call_details.push({ appt_id: String(appt._id), lead_name: lead.name, status: 'skipped', reason: 'dnd' })
             continue
+          }
+
+          // Z14b: prevent duplicate reminder calls (30-min loop-prevention)
+          const recentReminder = await leadHasRecentOutboundCall(
+            lead._id,
+            30,
+            { source: 'appointment_reminder' }
+          )
+          if (recentReminder) {
+            skippedReminders.push({
+              lead_id: lead._id.toString(),
+              reason: 'recent_reminder_within_30min'
+            })
+            continue  // skip to next lead in the loop
           }
 
           // Trigger reminder call through ctx.vapi (auto-logged)
@@ -174,6 +190,7 @@ export async function POST(request: NextRequest) {
           triggered_calls: triggeredCount,
           total_scanned: dueAppointments.length,
           skipped_dnd: skippedDnd,
+          skipped_reminders: skippedReminders,
           call_details,
           summary: `Triggered ${triggeredCount} reminder call(s) out of ${dueAppointments.length} due appointment(s).`,
         }
@@ -185,6 +202,7 @@ export async function POST(request: NextRequest) {
       runId,
       triggered: (output as any)?.triggered_calls ?? 0,
       total_due: (output as any)?.total_scanned ?? 0,
+      skipped_reminders: (output as any)?.skipped_reminders ?? [],
       summary: (output as any)?.summary ?? '',
     })
 

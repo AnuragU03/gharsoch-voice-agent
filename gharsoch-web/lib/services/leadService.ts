@@ -93,7 +93,10 @@ export const leadService = {
 
   async listAll(): Promise<SerializedLead[]> {
     const collection = await getCollection()
-    const leads = (await collection.find({ is_deleted: { $ne: true } }).toArray()).sort(byRecentTimestamp)
+    const leads = await collection
+      .find({ is_deleted: { $ne: true } })
+      .sort({ next_follow_up_date: 1, created_at: -1 })
+      .toArray()
     return leads.map(serializeLead)
   },
 

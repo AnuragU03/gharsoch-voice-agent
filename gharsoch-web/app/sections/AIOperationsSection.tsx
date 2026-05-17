@@ -192,7 +192,7 @@ export function AIOperationsSection({
           </div>
         </div>
 
-        <StatStrip health={health} />
+        <StatStrip health={health} summaries={summaries} />
 
         <div className="tabs" role="tablist" aria-label="AI Operations tabs">
           <button className={`tab${activeTab === 'agents' ? ' active' : ''}`} type="button" onClick={() => setActiveTab('agents')}>Agents</button>

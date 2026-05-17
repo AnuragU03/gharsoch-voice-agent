@@ -182,9 +182,19 @@ function ReasoningSummarySection({ run }: { run: AgentDashboardRun }) {
   )
 }
 
-function RunDetailBody({ run }: { run: AgentDashboardRun | null }) {
+function RunDetailBody({ run, agentName }: { run: AgentDashboardRun | null; agentName?: string | null }) {
   if (!run) {
-    return <RunDetailSkeleton />
+    return (
+      <div style={{ padding: '32px 24px', textAlign: 'center' }}>
+        <h3 style={{ marginBottom: 12, fontSize: 16, fontWeight: 600 }}>
+          {agentName ? `${agentName} — No recent runs` : 'No recent runs'}
+        </h3>
+        <p style={{ color: 'var(--ink-3)', fontSize: 14, lineHeight: 1.6 }}>
+          This agent has not executed recently. It will appear here when the next scheduled run completes,
+          or when triggered manually from the agent control panel.
+        </p>
+      </div>
+    )
   }
 
   const transcriptLines = extractTranscriptLines(run)
@@ -315,12 +325,16 @@ export function RunDetailDrawer({
   open,
   onOpenChange,
   run,
+  agentId,
+  agentName,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   run: AgentDashboardRun | null
+  agentId?: string | null
+  agentName?: string | null
 }) {
-  const drawerTitle = run ? `${run.agent_name} - ${run.started_at}` : 'Run detail'
+  const drawerTitle = run ? `${run.agent_name} - ${run.started_at}` : (agentName ? `${agentName}` : 'Run detail')
 
   useEffect(() => {
     if (!open) {
@@ -351,7 +365,7 @@ export function RunDetailDrawer({
         </div>
 
         <Suspense fallback={<RunDetailSkeleton />}>
-          <RunDetailBody run={run} />
+          <RunDetailBody run={run} agentName={agentName} />
         </Suspense>
       </SheetContent>
     </Sheet>

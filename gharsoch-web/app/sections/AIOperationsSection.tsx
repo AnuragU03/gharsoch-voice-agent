@@ -137,6 +137,7 @@ export function AIOperationsSection({
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [expandedAgentId, setExpandedAgentId] = useState<string | null>(null)
+  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null)
   const { can } = useUserRole()
 
   useEffect(() => {
@@ -223,6 +224,7 @@ export function AIOperationsSection({
                     isExpanded={expandedAgentId === agent.id}
                     onToggle={() => setExpandedAgentId((prev) => prev === agent.id ? null : agent.id)}
                     onOpenRun={(runId) => {
+                      setSelectedAgentId(agent.id)
                       setSelectedRunId(runId)
                       setDrawerOpen(true)
                     }}
@@ -245,10 +247,9 @@ export function AIOperationsSection({
                 agents={allAgents.map((agent) => ({ id: agent.id, name: agent.name, triggerLabel: agent.triggerLabel }))}
                 onNodeClick={(agentId) => {
                   const run = runMap.get(agentId)
-                  if (run?.run_id) {
-                    setSelectedRunId(run.run_id)
-                    setDrawerOpen(true)
-                  }
+                  setSelectedAgentId(agentId)
+                  setSelectedRunId(run?.run_id ?? null)
+                  setDrawerOpen(true)
                 }}
               />
             </div>
@@ -261,6 +262,8 @@ export function AIOperationsSection({
         open={drawerOpen}
         onOpenChange={setDrawerOpen}
         run={selectedRun}
+        agentId={selectedAgentId}
+        agentName={allAgents.find((a) => a.id === selectedAgentId)?.name ?? selectedAgentId}
       />
     </>
   )

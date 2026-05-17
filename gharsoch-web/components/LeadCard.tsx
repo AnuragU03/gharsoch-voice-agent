@@ -55,7 +55,7 @@ export function LeadCard({
 
   const style = {
     ...(transform ? { transform: CSS.Translate.toString(transform) } : {}),
-    opacity: isDragging && !dragging ? 0 : undefined,
+    opacity: isDragging && !dragging ? 0.4 : undefined,
   }
   const secondaryTag = buildSecondaryTag(lead)
 

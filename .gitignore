@@ -189,3 +189,23 @@ resources.txt
 **/.next/standalone/.env
 
 backups/
+
+# === Private SaaS planning docs (LOCAL ONLY, never commit) ===
+Prototype/
+**/Prototype/
+docs/internal/
+docs/private/
+*.private.md
+PRD_*.md
+IMPLEMENTATION_PLAN*.md
+implementationSteps*.md
+followUpScript*.md
+warmCall_*.md
+vapi_latest_setup*.md
+humanVoice_*.md
+pythonVsNodejs*.md
+lyzr_*.txt
+
+# === Cursor AI workspace (LOCAL) ===
+.cursor/
+**/.cursor/

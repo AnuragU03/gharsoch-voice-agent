@@ -187,3 +187,5 @@ resources.txt
 
 # Stray builds
 **/.next/standalone/.env
+
+backups/

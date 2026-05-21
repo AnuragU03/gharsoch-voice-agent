@@ -38,10 +38,17 @@ function toIso(value?: Date | string | null) {
   return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString()
 }
 
+function toStringId(value: unknown) {
+  if (!value) return undefined
+  return typeof value === 'string' ? value : String(value)
+}
+
 function serializeLead(lead: any): SerializedLead {
   return {
     ...lead,
     _id: String(lead._id),
+    client_id: toStringId(lead.client_id),
+    matched_property_id: toStringId(lead.matched_property_id),
     created_at: toIso(lead.created_at) || new Date().toISOString(),
     updated_at: toIso(lead.updated_at) || new Date().toISOString(),
     last_contacted_at: toIso(lead.last_contacted_at),

@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ClientRow } from '@/components/ClientRow';
 import { NewClientModal } from '@/components/modals/NewClientModal';
-import { Client } from '@/models/Client';
+import type { SerializedClient } from '@/lib/services/clientService';
 import { useUserRole } from '@/lib/auth/useUserRole';
 
 const STATUS_FILTERS = [
@@ -15,7 +15,7 @@ const STATUS_FILTERS = [
   { label: 'Pending', value: 'pending' },
 ];
 
-export function ClientsSection({ initialClients }: { initialClients: Client[] }) {
+export function ClientsSection({ initialClients }: { initialClients: SerializedClient[] }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const currentStatus = searchParams.get('status') || '';

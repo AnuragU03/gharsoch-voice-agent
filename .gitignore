@@ -35,6 +35,8 @@ gharsoch-web/phase*.log
 gharsoch-web/dev_output.txt
 gharsoch-web/dev_stderr.txt
 gharsoch-web/build_output.txt
+gharsoch-web/auth_state.json
+gharsoch-web/screenshots/
 
 # ─── Azure Functions build output ─────────────────────────────────────────────
 gharsoch-web/azure/functions/local.settings.json

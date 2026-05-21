@@ -5,8 +5,31 @@ import { ObjectId } from 'mongodb';
 const DB_NAME = 'test';
 const COLLECTION = 'clients';
 
+export type SerializedClient = Omit<Client, '_id' | 'lead_id' | 'created_at' | 'updated_at'> & {
+  _id?: string;
+  lead_id?: string;
+  created_at: string;
+  updated_at: string;
+};
+
 export interface CreateClientInput extends Omit<Client, '_id' | 'created_at' | 'updated_at' | 'conversion_status'> {
   broker_id: string;
+}
+
+function toIso(value?: Date | string | null) {
+  if (!value) return new Date().toISOString();
+  const parsed = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(parsed.getTime()) ? new Date().toISOString() : parsed.toISOString();
+}
+
+function serializeClient(client: any): SerializedClient {
+  return {
+    ...client,
+    _id: client._id ? String(client._id) : undefined,
+    lead_id: client.lead_id ? String(client.lead_id) : undefined,
+    created_at: toIso(client.created_at),
+    updated_at: toIso(client.updated_at),
+  };
 }
 
 export const clientService = {
@@ -56,7 +79,7 @@ export const clientService = {
     );
   },
 
-  async listClients(options: { status?: string; source?: string; limit?: number } = {}): Promise<Client[]> {
+  async listClients(options: { status?: string; source?: string; limit?: number } = {}): Promise<SerializedClient[]> {
     const mongo = await clientPromise;
     const db = mongo.db(DB_NAME);
     const collection = db.collection<Client>(COLLECTION);
@@ -67,10 +90,11 @@ export const clientService = {
     if (options.status) query.conversion_status = options.status;
     if (options.source) query.source = options.source;
 
-    return collection.find(query)
+    const clients = await collection.find(query)
       .sort({ created_at: -1 })
       .limit(options.limit || 50)
       .toArray();
+    return clients.map(serializeClient);
   },
 
   async deleteClient(id: string): Promise<void> {

@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import { createClientAction, updateClientAction } from '@/app/actions/clients'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import type { Client } from '@/models/Client'
+import type { SerializedClient } from '@/lib/services/clientService'
 import { toast } from 'sonner'
 
 interface ClientFormState {
@@ -23,11 +24,11 @@ interface ClientFormState {
 interface Props {
   open: boolean
   onClose: () => void
-  initialData?: Partial<Client> | null
+  initialData?: Partial<Client | SerializedClient> | null
   entityId?: string
 }
 
-function buildInitialState(initialData?: Partial<Client> | null, entityId?: string): ClientFormState {
+function buildInitialState(initialData?: Partial<Client | SerializedClient> | null, entityId?: string): ClientFormState {
   return {
     id: entityId || initialData?._id?.toString?.() || '',
     name: String(initialData?.name || ''),

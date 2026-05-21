@@ -6,7 +6,10 @@
     "dev": "next dev --turbo -p 3000",
     "build": "next build",
     "start": "node server.js",
-    "lint": "next lint"
+    "lint": "next lint",
+    "screenshots": "node scripts/capture_screenshots.js",
+    "screenshots:login": "node scripts/capture_screenshots.js --login",
+    "seed:screenshots": "node scripts/seed_screenshot_data.js"
   },
   "dependencies": {
     "@auth/mongodb-adapter": "^3.11.2",
@@ -80,6 +83,7 @@
     "dotenv": "^17.4.2",
     "eslint": "^8.57.0",
     "eslint-config-next": "14.2.23",
+    "playwright": "^1.60.0",
     "postcss": "^8.4.47",
     "tailwindcss": "^3.4.11",
     "typescript": "^5.6.2"

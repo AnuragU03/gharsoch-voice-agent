@@ -11,7 +11,7 @@ import { NewClientModal } from '@/components/modals/NewClientModal'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import type { Client } from '@/models/Client'
+import type { SerializedClient } from '@/lib/services/clientService'
 
 function getStatusBadgeVariant(status: string) {
   switch (status) {
@@ -32,7 +32,7 @@ export function ClientRow({
   client,
   canManage,
 }: {
-  client: Client
+  client: SerializedClient
   canManage: boolean
 }) {
   const router = useRouter()
@@ -40,7 +40,7 @@ export function ClientRow({
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [isDeleting, startDeleteTransition] = useTransition()
 
-  const clientId = client._id?.toString() || ''
+  const clientId = client._id || ''
 
   const handleDelete = () => {
     if (!clientId) {

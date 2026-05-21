@@ -62,6 +62,14 @@ function byRecentTimestamp(a: any, b: any) {
   return bTime - aTime
 }
 
+function byNextFollowUpThenRecent(a: any, b: any) {
+  const aFollowUp = a.next_follow_up_date ? new Date(a.next_follow_up_date).getTime() : Number.POSITIVE_INFINITY
+  const bFollowUp = b.next_follow_up_date ? new Date(b.next_follow_up_date).getTime() : Number.POSITIVE_INFINITY
+
+  if (aFollowUp !== bFollowUp) return aFollowUp - bFollowUp
+  return byRecentTimestamp(a, b)
+}
+
 function normalizeStage(lead: any): LeadPipelineStage {
   const status = String(lead.status || '').toLowerCase()
 
@@ -100,10 +108,9 @@ export const leadService = {
 
   async listAll(): Promise<SerializedLead[]> {
     const collection = await getCollection()
-    const leads = await collection
+    const leads = (await collection
       .find({ is_deleted: { $ne: true } })
-      .sort({ next_follow_up_date: 1, created_at: -1 })
-      .toArray()
+      .toArray()).sort(byNextFollowUpThenRecent)
     return leads.map(serializeLead)
   },
 

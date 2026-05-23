@@ -15,7 +15,7 @@ export class BrokerScopeMissingError extends Error {
  * Single-broker company today; will become per-broker scoping in Phase 7E.
  */
 export function requireBrokerId(session: Session | null | undefined): string {
-  const fromSession = (session?.user as any)?.broker_id;
+  const fromSession = (session?.user as any)?.brokerage_id || (session?.user as any)?.broker_id;
   const fromEnv = process.env.DEFAULT_BROKER_ID;
   const id = fromSession || fromEnv;
   if (!id) throw new BrokerScopeMissingError();

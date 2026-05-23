@@ -1,5 +1,6 @@
 import type { AgentRunContext } from '@/lib/runAgent'
 import { getCollection } from '@/lib/mongodb'
+import { callInsightAgentService } from '@/lib/services/callInsightAgentService'
 
 function extractTranscript(payload: any) {
   const msg = payload?.message || payload || {}
@@ -192,6 +193,23 @@ export async function handleEndOfCallReport(payload: any, ctx: AgentRunContext) 
       ended_reason: endedReason,
     },
   })
+
+  // Fire and forget auto-analysis
+  const finalCallId = existingCall?._id?.toString?.() || (lead ? callId : null) // We need _id or we need to query by vapi_call_id
+  
+  if (transcript && !existingCall?.analyzed_at) {
+    // If it's a new call, we need to fetch the _id we just inserted
+    let targetId = existingCall?._id?.toString?.()
+    if (!targetId && callId) {
+      const updatedCall = await ctx.db.findOne('calls', { vapi_call_id: callId })
+      targetId = updatedCall?._id?.toString?.()
+    }
+
+    if (targetId) {
+      callInsightAgentService.analyzeCall(targetId)
+        .catch(err => console.error('[webhook] Auto-analyze failed:', err))
+    }
+  }
 
   return {
     success: true,

@@ -55,6 +55,7 @@ async function getCollection() {
 export interface ListActionItemsOptions {
   brokerId: string
   leadId?: string
+  callId?: string
   status?: ActionStatus
   limit?: number
 }
@@ -90,6 +91,9 @@ export const actionItemService = {
     }
     if (options.status) {
       filter.status = options.status
+    }
+    if (options.callId) {
+      filter.call_id = options.callId
     }
 
     const items = await collection

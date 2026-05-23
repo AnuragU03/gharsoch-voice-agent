@@ -108,7 +108,8 @@ async function handleFollowupsCron(request: NextRequest) {
           $or: [
             { lead_id: lead._id },
             { lead_id: lead._id?.toString?.() || String(lead._id) },
-          ]
+          ],
+          direction: 'outbound',
         },
         { sort: { created_at: -1 } }
       )

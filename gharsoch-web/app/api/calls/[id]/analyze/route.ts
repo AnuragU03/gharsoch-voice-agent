@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { auth, authErrorResponse } from '@/lib/auth'
 import { requireBrokerId, BrokerScopeMissingError } from '@/lib/auth/requireBroker'
 import { callInsightAgentService } from '@/lib/services/callInsightAgentService'
+import clientPromise from '@/lib/mongodb'
+import { ObjectId } from 'mongodb'
 
 export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
   try {
@@ -19,10 +21,29 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
       return NextResponse.json({ success: false, error: 'Call ID is required' }, { status: 400 })
     }
 
+    const body = await request.json().catch(() => ({}))
+    
+    if (body.source === 'manual_broker_override') {
+      const client = await clientPromise
+      const db = client.db('test')
+      const call = await db.collection('calls').findOne({ _id: new ObjectId(id) })
+      
+      if (call) {
+        await db.collection('agent_execution_logs').insertOne({
+          agent_name: 'manual_broker_override',
+          broker_id: brokerId,
+          lead_id: call.lead_id,
+          message: `Broker manually re-analyzed call ${id}`,
+          metadata: { source: 'call_review_ui', call_id: id },
+          created_at: new Date(),
+        })
+      }
+    }
+
     // Call Insight Agent will throw if call not found or no transcript
     const analysis = await callInsightAgentService.analyzeCall(id)
 
-    return NextResponse.json({ success: true, analysis })
+    return NextResponse.json({ success: true, data: analysis })
   } catch (error) {
     const authResponse = authErrorResponse(error)
     if (authResponse) return authResponse

@@ -10,10 +10,11 @@ interface AddActionItemDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   leadId: string
+  callId?: string
   onAdded: () => void
 }
 
-export function AddActionItemDialog({ open, onOpenChange, leadId, onAdded }: AddActionItemDialogProps) {
+export function AddActionItemDialog({ open, onOpenChange, leadId, callId, onAdded }: AddActionItemDialogProps) {
   const [loading, setLoading] = useState(false)
   const [type, setType] = useState('callback')
   const [priority, setPriority] = useState('medium')
@@ -33,6 +34,7 @@ export function AddActionItemDialog({ open, onOpenChange, leadId, onAdded }: Add
           description: desc,
           source: 'manual',
           priority,
+          call_id: callId,
           due_date: date || undefined
         })
       })

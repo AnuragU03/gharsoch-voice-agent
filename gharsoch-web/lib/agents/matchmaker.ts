@@ -1,6 +1,7 @@
 import { runAgent } from '@/lib/runAgent';
 import { leadHasRecentOutboundCall } from '@/lib/services/callService';
 import { ObjectId } from 'mongodb';
+import { tryAcquireLeadLock } from '@/lib/services/leadLockService';
 
 export function normalizeLocation(loc?: string): string {
   if (!loc) return '';
@@ -238,6 +239,21 @@ Only include pairs with score ≥ 75. If none qualify, return {"matches":[]}.`;
               score: match.score,
               status: 'cooldown_skipped',
               reason: `Lead contacted within ${cooldownMins}m cooldown window`,
+            });
+            continue;
+          }
+
+          const lockAcquired = await tryAcquireLeadLock(clientObjId, 'matchmaker', 'Executing matchmaker call')
+          if (!lockAcquired) {
+            await ctx.act('matchmaker_skip', `Skipping matchmaker call for ${lead.name} due to lock conflict`, {
+              parameters: { lead_id: clientObjId.toString() },
+            });
+            match_details.push({
+              client_id: match.client_id,
+              property_id: match.property_id,
+              score: match.score,
+              status: 'cron_lock_conflict_skipped',
+              reason: 'cron_lock_conflict',
             });
             continue;
           }

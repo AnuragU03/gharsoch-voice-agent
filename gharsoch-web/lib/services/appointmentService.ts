@@ -1,6 +1,7 @@
 import clientPromise from '@/lib/mongodb'
 import type { Appointment } from '@/models/Appointment'
 import { ObjectId } from 'mongodb'
+import { createCalendarEvent } from '@/lib/services/googleCalendarService'
 
 const DB_NAME = 'test'
 const COLLECTION = 'appointments'
@@ -259,6 +260,42 @@ export const appointmentService = {
     }
 
     const result = await collection.insertOne(document)
+    const appointmentId = String(result.insertedId)
+
+    // G3.5 Google Calendar Sync (Manual path parity with Vapi tool)
+    if (document.broker_id) {
+      try {
+        const broker = await db.collection('users').findOne({ _id: new ObjectId(document.broker_id) })
+        if (broker && broker.google_calendar_enabled !== false) {
+          const brokerName = broker.name || 'Your Broker'
+          const cal = await createCalendarEvent(document.broker_id, {
+            lead_name: document.lead_name || 'Customer',
+            lead_phone: document.lead_phone || '',
+            property_title: document.property_title || 'Site Visit',
+            property_location: document.property_location || '',
+            broker_name: brokerName,
+            notes: document.notes || '',
+            lead_id: document.lead_id,
+            scheduled_at: document.scheduled_at
+          })
+
+          if (cal.ok && cal.event_id) {
+            await collection.updateOne(
+              { _id: result.insertedId },
+              { $set: { calendar_event_id: cal.event_id, calendar_event_url: cal.event_url, calendar_provider: 'google', updated_at: new Date() } }
+            )
+            document.calendar_event_id = cal.event_id
+            document.calendar_event_url = cal.event_url
+            document.calendar_provider = 'google'
+          } else {
+            console.error('[appointmentService] Calendar create failed:', cal.error)
+          }
+        }
+      } catch (err) {
+        console.error('[appointmentService] Calendar threw:', err)
+      }
+    }
+
     return serializeAppointment({ ...document, _id: result.insertedId })
   },
 

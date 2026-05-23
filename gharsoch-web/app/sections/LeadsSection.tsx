@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState, useEffect, useCallback } from 'react'
+import Link from 'next/link'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
@@ -154,17 +155,6 @@ export default function LeadsSection() {
     }
   }
 
-  const handleCall = async (lead: Lead) => {
-    if (lead.dnd_status) { alert('This lead is on the Do Not Call list.'); return }
-    setCallingId(lead._id)
-    try {
-      const r = await fetch('/api/campaigns/trigger', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ leadId: lead._id }) })
-      const d = await r.json()
-      alert(d.success ? `Call triggered! ID: ${d.callId}` : `Failed: ${d.error}`)
-    } catch { alert('Failed to trigger call') }
-    setCallingId(null)
-  }
-
   const allSelected = leads.length > 0 && selectedIds.size === leads.length
   const someSelected = selectedIds.size > 0 && selectedIds.size < leads.length
 
@@ -302,8 +292,8 @@ export default function LeadsSection() {
                 aria-label="Select all"
               />
             </th>
-            {['Name','Phone','Status','Interest','Budget','Follow-up','Place','Calls','Actions'].map(h => (
-              <th key={h} className={`px-4 py-2.5 font-medium text-muted-foreground text-xs uppercase ${h === 'Actions' ? 'text-right' : 'text-left'}`}>
+            {['Name','Phone','Status','Interest','Budget','Follow-up','Place','Calls'].map(h => (
+              <th key={h} className="px-4 py-2.5 font-medium text-muted-foreground text-xs uppercase text-left">
                 {h === 'Status' ? <FilterHeader title="Status" value={statusFilter} onChange={setStatusFilter} options={['new','contacted','qualified','follow_up','lost','closed']} />
                  : h === 'Interest' ? <FilterHeader title="Interest" value={interestFilter} onChange={setInterestFilter} options={['hot','warm','cold','unknown']} />
                  : h === 'Place' ? <FilterHeader title="Place" value={placeFilter} onChange={setPlaceFilter} options={[...CITIES]} />
@@ -319,7 +309,7 @@ export default function LeadsSection() {
                 <td className="px-4 py-3">
                   <Checkbox checked={selectedIds.has(l._id)} onCheckedChange={() => toggleSelect(l._id)} aria-label={`Select ${l.name}`} />
                 </td>
-                <td className="px-4 py-3"><div className="font-medium">{l.name}</div><div className="text-xs text-muted-foreground">{l.email}</div></td>
+                <td className="px-4 py-3"><Link href={`/admin/leads/${l._id}`} className="font-medium text-primary hover:underline">{l.name}</Link><div className="text-xs text-muted-foreground">{l.email}</div></td>
                 <td className="px-4 py-3 text-muted-foreground">{l.phone}</td>
                 <td className="px-4 py-3"><Badge variant="outline" style={{ borderColor: STATUS_COLORS[l.status], color: STATUS_COLORS[l.status] }}>{l.status}</Badge></td>
                 <td className="px-4 py-3"><span className="text-xs font-medium flex items-center gap-1" style={{ color: INTEREST_COLORS[l.interest_level] || '#6b7280' }}><span className="w-1.5 h-1.5 rounded-full" style={{ background: INTEREST_COLORS[l.interest_level] || '#6b7280' }} />{l.interest_level}</span></td>
@@ -334,11 +324,6 @@ export default function LeadsSection() {
                 </td>
                 <td className="px-4 py-3 text-xs text-muted-foreground">{l.place || '—'}</td>
                 <td className="px-4 py-3 text-xs text-muted-foreground">{l.total_calls}</td>
-                <td className="px-4 py-3 text-right"><div className="flex items-center justify-end gap-1">
-                  <Button variant="ghost" size="sm" className="h-7 w-7 p-0" onClick={() => handleCall(l)} disabled={callingId === l._id}><FiPhoneCall className="w-3.5 h-3.5" style={{ color: 'hsl(25,70%,45%)' }} /></Button>
-                  <Button variant="ghost" size="sm" className="h-7 w-7 p-0" onClick={() => handleEditClick(l)}><FiEdit className="w-3.5 h-3.5 text-muted-foreground" /></Button>
-                  <Button variant="ghost" size="sm" className="h-7 w-7 p-0" onClick={() => handleDelete(l._id)}><FiTrash2 className="w-3.5 h-3.5 text-muted-foreground" /></Button>
-                </div></td>
               </tr>
             ))}
           </tbody>

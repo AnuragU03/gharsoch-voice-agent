@@ -4,8 +4,6 @@ import { useState } from 'react'
 import { AgentTransitionTimeline, type AgentTransitionItem } from '@/components/AgentTransitionTimeline'
 import { StatStrip } from '@/components/StatStrip'
 import { CallRow } from '@/components/CallRow'
-import { StatStrip } from '@/components/StatStrip'
-import { CallRow } from '@/components/CallRow'
 import { useRouter } from 'next/navigation'
 import type { SerializedCall, CallStripData } from '@/lib/services/callService'
 

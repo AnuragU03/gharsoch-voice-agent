@@ -102,6 +102,17 @@ async function handleFollowupsCron(request: NextRequest) {
         ? await propsCol.findOne({ _id: new ObjectId(inheritedPropertyId.toString()), is_deleted: { $ne: true } })
         : null
 
+      // Fetch the very last call for prior_topic injection
+      const lastCall = await callsCol.findOne(
+        {
+          $or: [
+            { lead_id: lead._id },
+            { lead_id: lead._id?.toString?.() || String(lead._id) },
+          ]
+        },
+        { sort: { created_at: -1 } }
+      )
+
       const res = await triggerCallbackCall({
         phone: lead.phone,
         name: lead.name,
@@ -111,7 +122,7 @@ async function handleFollowupsCron(request: NextRequest) {
           property_type: lead.property_type || 'properties',
           location_pref: lead.location_pref || 'your preferred area',
           budget_range: lead.budget_range || '',
-          prior_topic: lead.notes || 'properties you discussed earlier',
+          prior_topic: lastCall?.call_summary || lead.notes || 'properties you discussed earlier',
           matched_property_id: inheritedPropertyId || '',
           matched_property_title: inheritedPropertyTitle || inheritedProperty?.title || '',
           matched_property_location: inheritedProperty?.location || '',

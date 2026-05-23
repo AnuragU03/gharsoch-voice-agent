@@ -52,7 +52,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    await requireRole(['admin', 'tech'])
+    await requireRole(['admin', 'tech', 'broker'])
     const session = await auth()
     
     let brokerId: string;
@@ -103,7 +103,7 @@ export async function POST(request: NextRequest) {
 
 export async function PUT(request: NextRequest) {
   try {
-    await requireRole(['admin', 'tech'])
+    await requireRole(['admin', 'tech', 'broker'])
     // Phase 11.5: verify lead belongs to session.user.brokerage_id.
     const body = await request.json()
     const { _id, ...updates } = body

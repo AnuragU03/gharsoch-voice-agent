@@ -14,9 +14,12 @@ interface LiveCallModalProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   lead: SerializedLead
+  vapiCallId?: string
+  activeCallId?: string
+  isAutoOpened?: boolean
 }
 
-export function LiveCallModal({ open, onOpenChange, lead }: LiveCallModalProps) {
+export function LiveCallModal({ open, onOpenChange, lead, vapiCallId, activeCallId: externalCallId, isAutoOpened }: LiveCallModalProps) {
   const [activeCall, setActiveCall] = useState<SerializedCall | null>(null)
   const [polling, setPolling] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -75,41 +78,27 @@ export function LiveCallModal({ open, onOpenChange, lead }: LiveCallModalProps) 
     }
   }
 
-  const handleEndCall = async () => {
-    if (!activeCall) return
-    try {
-      await fetch(`/api/calls`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ _id: activeCall._id, call_status: 'completed', duration: 42 })
-      })
-      setPolling(false)
-    } catch (e) {
-      console.error(e)
-    }
-  }
+
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-4xl h-[80vh] flex flex-col p-0 gap-0 overflow-hidden">
         <DialogHeader className="p-6 border-b shrink-0 flex flex-row items-center justify-between">
-          <div>
-            <DialogTitle className="flex items-center gap-3 text-xl">
+          <div className="flex-1 min-w-0">
+            <DialogTitle className="flex items-center gap-2 text-xl truncate">
               <Phone className="w-5 h-5 text-muted-foreground" />
-              Call with {lead.name}
+              Call in progress...
             </DialogTitle>
-            <DialogDescription className="mt-1">
-              {lead.phone} • Automated Agent
-            </DialogDescription>
+            <div className="text-sm text-muted-foreground mt-1 flex items-center gap-2">
+              <span className="relative flex h-2 w-2">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+              </span>
+              {isAutoOpened ? "Automation initiated this call" : "Manual call in progress"} • {lead.name} ({lead.phone})
+            </div>
           </div>
           <div className="flex items-center gap-4">
             {getStatusBadge(activeCall?.call_status || 'connecting')}
-            {['ringing', 'in-progress'].includes(activeCall?.call_status?.toLowerCase() || '') && (
-              <Button variant="destructive" size="sm" onClick={handleEndCall}>
-                <PhoneOff className="w-4 h-4 mr-2" />
-                End Call
-              </Button>
-            )}
           </div>
         </DialogHeader>
 
@@ -190,6 +179,9 @@ export function LiveCallModal({ open, onOpenChange, lead }: LiveCallModalProps) 
               </div>
             </ScrollArea>
           </div>
+        </div>
+        <div className="p-3 text-center text-xs text-muted-foreground border-t shrink-0">
+          Powered by GharSoch automation
         </div>
       </DialogContent>
     </Dialog>

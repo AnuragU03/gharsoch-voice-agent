@@ -17,6 +17,8 @@ import { LiveCallModal } from '@/components/leads/LiveCallModal'
 import { Info } from 'lucide-react'
 import type { SerializedCall } from '@/lib/services/callService'
 import { ProfileTab } from '@/components/leads/ProfileTab'
+import { ManualOverrideDialog } from '@/components/leads/ManualOverrideDialog'
+import { toast } from 'sonner'
 
 export function CustomerDetailClient({ 
   initialLead, 
@@ -34,6 +36,62 @@ export function CustomerDetailClient({
   const [lead, setLead] = useState(initialLead)
   const [actions, setActions] = useState(initialActionItems)
   const [isLiveCallOpen, setIsLiveCallOpen] = useState(false)
+  const [activeCallId, setActiveCallId] = useState<string | undefined>()
+  const [showOverrideDialog, setShowOverrideDialog] = useState(false)
+  const [isCallActive, setIsCallActive] = useState(false)
+  const [isAutoOpened, setIsAutoOpened] = useState(true)
+
+  useEffect(() => {
+    const checkActiveCall = async () => {
+      if (document.visibilityState === 'hidden') return
+      try {
+        const res = await fetch(`/api/calls?lead_id=${lead._id}&status=in_progress&limit=1`)
+        const data = await res.json()
+        if (data.data?.[0]) {
+          if (!activeCallId) {
+            setIsAutoOpened(true) // Assumed auto opened if detected by polling first
+          }
+          setActiveCallId(data.data[0]._id)
+          setIsLiveCallOpen(true)
+          setIsCallActive(true)
+        } else {
+          setIsLiveCallOpen(false)
+          setActiveCallId(undefined)
+          setIsCallActive(false)
+        }
+      } catch (e) {
+        console.error('Failed to poll active calls', e)
+      }
+    }
+    
+    checkActiveCall()
+    const interval = setInterval(checkActiveCall, 5000)
+    return () => clearInterval(interval)
+  }, [lead._id, activeCallId])
+
+  const handleManualCall = async () => {
+    try {
+      const res = await fetch('/api/calls/manual-trigger', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ 
+          lead_id: lead._id,
+          source: 'manual_broker_override'
+        })
+      })
+      const data = await res.json()
+      if (data.ok && data.call_id) {
+        setIsAutoOpened(false)
+        setActiveCallId(data.call_id)
+        setIsLiveCallOpen(true)
+        setIsCallActive(true)
+      } else {
+        toast.error(data.error || 'Manual call failed')
+      }
+    } catch (err) {
+      toast.error('Network error initiating manual call')
+    }
+  }
 
   const handleTabChange = (val: string) => {
     router.replace(`/admin/leads/${lead._id}?tab=${val}`, { scroll: false })
@@ -65,28 +123,6 @@ export function CustomerDetailClient({
   const nextStep = useMemo(() => deriveNextStep(lead, actions), [lead, actions])
   const lifecycle = useMemo(() => lifecycleLabel(lead, actions), [lead, actions])
   const lastContact = useMemo(() => deriveLastContact(lead, initialCalls), [lead, initialCalls])
-
-  const handleStartCall = async () => {
-    setIsLiveCallOpen(true)
-    
-    try {
-      const res = await fetch('/api/campaigns/trigger', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ leadId: lead._id })
-      })
-      const data = await res.json()
-      if (!data.success) {
-        console.error('Failed to start call:', data.error || data.message)
-        if (data.error === 'cooldown') {
-          alert('Call blocked by cooldown: ' + data.message)
-          setIsLiveCallOpen(false)
-        }
-      }
-    } catch (e) {
-      console.error('Failed to start call', e)
-    }
-  }
 
   return (
     <div className="flex flex-col h-full space-y-4 max-w-5xl mx-auto w-full pb-10">
@@ -148,12 +184,11 @@ export function CustomerDetailClient({
             <div className="text-sm text-muted-foreground text-right">
               Total calls: <span className="font-medium text-foreground">{lead.total_calls || 0}</span>
             </div>
-            
             <Button 
               size="lg" 
               className="rounded-full px-6 shadow-md" 
-              disabled={lead.dnd_status || lead.dnc_flag}
-              onClick={handleStartCall}
+              disabled={lead.dnd_status || lead.dnc_flag || isCallActive}
+              onClick={() => setShowOverrideDialog(true)}
             >
               <Phone className="w-4 h-4 mr-2" />
               Start Call
@@ -190,7 +225,19 @@ export function CustomerDetailClient({
       <LiveCallModal 
         open={isLiveCallOpen} 
         onOpenChange={setIsLiveCallOpen} 
-        lead={lead} 
+        lead={lead}
+        activeCallId={activeCallId}
+        isAutoOpened={isAutoOpened}
+      />
+
+      <ManualOverrideDialog
+        open={showOverrideDialog}
+        lead={lead}
+        onCancel={() => setShowOverrideDialog(false)}
+        onConfirm={async () => {
+          setShowOverrideDialog(false)
+          await handleManualCall()
+        }}
       />
     </div>
   )

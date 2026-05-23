@@ -88,6 +88,8 @@ async function createIndexes() {
         { unique: true, sparse: true }                                                       // hard dedup
       )
       await actionItemsCol.createIndex({ is_deleted: 1, deleted_at: 1 })                    // soft-delete filter
+      await actionItemsCol.createIndex({ due_date: 1, created_at: -1 })                     // sort composite index
+      await actionItemsCol.createIndex({ broker_id: 1, due_date: 1, created_at: -1 })       // covered sort composite index
       console.log('✅ action_items indexes created')
     } catch (err) {
       console.error('❌ Failed to create action_items indexes:', err.message)
@@ -118,6 +120,17 @@ async function createIndexes() {
       console.log('✅ whatsapp_log indexes created')
     } catch (err) {
       console.error('❌ Failed to create whatsapp_log indexes:', err.message)
+    }
+
+    // G6 — lead_locks indexes
+    console.log('\nCreating G6 lead_locks indexes...')
+    try {
+      const leadLocksCol = db.collection('lead_locks')
+      await leadLocksCol.createIndex({ expires_at: 1 }, { expireAfterSeconds: 0 })
+      await leadLocksCol.createIndex({ lead_id: 1, acquired_by: 1 }, { unique: true })
+      console.log('✅ lead_locks indexes created')
+    } catch (err) {
+      console.error('❌ Failed to create lead_locks indexes:', err.message)
     }
 
   } catch (error) {

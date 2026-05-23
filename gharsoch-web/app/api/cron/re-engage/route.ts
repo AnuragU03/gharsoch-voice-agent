@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { runAgent } from '@/lib/runAgent'
 import { leadHasRecentOutboundCall } from '@/lib/services/callService'
 import { ObjectId } from 'mongodb'
+import { tryAcquireLeadLock } from '@/lib/services/leadLockService'
 
 export const dynamic = 'force-dynamic'
 
@@ -133,6 +134,16 @@ export async function POST(request: NextRequest) {
               status: 'cooldown_skipped',
               reason: `Lead contacted within ${cooldownMins}m cooldown window`,
             })
+            continue
+          }
+
+          const lockAcquired = await tryAcquireLeadLock(leadId, 're_engage', 'Executing re-engagement call')
+          if (!lockAcquired) {
+            await ctx.act('reengagement_skip', `Skipping re-engagement call for ${lead.name} due to lock conflict`, {
+              parameters: { lead_id: leadId },
+              error: 'cron_lock_conflict',
+            })
+            lead_details.push({ lead_id: leadId, lead_name: lead.name, status: 'skipped', reason: 'cron_lock_conflict' })
             continue
           }
 

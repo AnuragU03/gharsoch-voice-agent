@@ -16,7 +16,7 @@ export function PendingActionsWidget() {
   useEffect(() => {
     const fetchActions = async () => {
       try {
-        const res = await fetch('/api/action-items?status=pending&limit=5')
+        const res = await fetch('/api/action-items?status=pending&limit=10')
         const data = await res.json()
         if (data.success && data.data) {
           setActions(data.data)

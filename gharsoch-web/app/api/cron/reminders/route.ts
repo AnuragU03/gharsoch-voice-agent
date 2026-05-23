@@ -3,6 +3,7 @@ import { runAgent } from '@/lib/runAgent'
 import { ObjectId } from 'mongodb'
 import { leadHasRecentOutboundCall } from '@/lib/services/callService'
 import { createCalendarEvent, updateCalendarEvent, deleteCalendarEvent, fetchCalendarEvent } from '@/lib/services/googleCalendarService'
+import { tryAcquireLeadLock } from '@/lib/services/leadLockService'
 
 export const dynamic = 'force-dynamic'
 
@@ -175,6 +176,16 @@ export async function POST(request: NextRequest) {
           if (lead.dnd_status === true) {
             skippedDnd++
             call_details.push({ appt_id: String(appt._id), lead_name: lead.name, status: 'skipped', reason: 'dnd' })
+            continue
+          }
+
+          const lockAcquired = await tryAcquireLeadLock(lead._id, 'reminder', 'Executing appointment reminder call')
+          if (!lockAcquired) {
+            await ctx.act('reminder_skip', `Skipping appt ${appt._id} — lock conflict for lead`, {
+              parameters: { appt_id: String(appt._id), lead_id: String(lead._id) },
+              error: 'cron_lock_conflict',
+            })
+            call_details.push({ appt_id: String(appt._id), lead_name: lead.name, status: 'skipped', reason: 'cron_lock_conflict' })
             continue
           }
 

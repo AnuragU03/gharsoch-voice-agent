@@ -32,12 +32,14 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url)
     const status = searchParams.get('status') as any
     const leadId = searchParams.get('lead_id') || undefined
+    const callId = searchParams.get('call_id') || undefined
     const limit = parseInt(searchParams.get('limit') || '50')
 
     const data = await actionItemService.list({
       brokerId,
       status,
       leadId,
+      callId,
       limit
     })
 

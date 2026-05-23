@@ -47,7 +47,7 @@ export default function LeadsSection() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [form, setForm] = useState({ name: '', phone: '', email: '', source: '', budget_range: '', location_pref: '', property_type: '', notes: '', timeline: '', place: '', next_follow_up_date: '', followup_reason: '' })
   const { role } = useUserRole()
-  const canAdd = role === 'admin' || role === 'tech'
+  const canAdd = role === 'admin' || role === 'tech' || role === 'broker'
 
   const fetchLeads = useCallback(async () => {
     setLoading(true)

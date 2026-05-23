@@ -3,6 +3,7 @@ import { runAgent } from '@/lib/runAgent'
 import { leadHasRecentOutboundCall } from '@/lib/services/callService'
 import { ObjectId } from 'mongodb'
 import { getCollection } from '@/lib/mongodb'
+import { tryAcquireLeadLock } from '@/lib/services/leadLockService'
 
 export const dynamic = 'force-dynamic'
 
@@ -73,6 +74,22 @@ async function handleFollowupCron(request: NextRequest) {
             confidence: 0.95,
             metadata: leadEvaluation,
           })
+
+          const lockAcquired = await tryAcquireLeadLock(leadEvaluation.lead_id, 'follow_up', 'Executing follow-up call')
+          if (!lockAcquired) {
+            await ctx.db.insertOne('agent_logs', {
+              agent_name: 'cron_lock_conflict',
+              action: `Skipping follow-up for ${lead.name} due to lock conflict.`,
+              status: 'skipped',
+              created_at: new Date()
+            })
+            lead_details.push({
+              lead_id: leadEvaluation.lead_id,
+              lead_name: lead.name,
+              status: 'lock_conflict_skipped',
+            })
+            continue
+          }
 
           const cooldownMins = parseInt(process.env.OUTBOUND_COOLDOWN_MINUTES || '240')
           if (await leadHasRecentOutboundCall(new ObjectId(leadEvaluation.lead_id), cooldownMins, { source: 'follow_up_callback' })) {
@@ -148,7 +165,8 @@ async function handleFollowupCron(request: NextRequest) {
               $or: [
                 { lead_id: lead._id },
                 { lead_id: lead._id?.toString?.() || String(lead._id) },
-              ]
+              ],
+              direction: 'outbound',
             },
             { sort: { created_at: -1 } }
           )

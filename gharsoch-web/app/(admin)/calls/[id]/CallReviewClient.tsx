@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import Link from 'next/link'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -9,10 +9,13 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { ArrowLeft, Phone, Clock, BrainCircuit, FileText, AlertTriangle, CheckCircle2 } from 'lucide-react'
 import type { CallDetail } from '@/lib/services/callService'
 import { ToolActivityPanel } from '@/components/calls/ToolActivityPanel'
+import { ActionItemsList } from '@/components/calls/ActionItemsList'
+
+import { toast } from 'sonner'
 
 export function CallReviewClient({ initialCall }: { initialCall: CallDetail }) {
   const [call, setCall] = useState(initialCall)
-  const [analyzing, setAnalyzing] = useState(false)
+  const [isReanalyzing, setIsReanalyzing] = useState(false)
 
   const transcriptSegments: Array<{ speaker: string; text: string }> = (() => {
     if (call.transcript_segments && call.transcript_segments.length > 0) {
@@ -28,29 +31,54 @@ export function CallReviewClient({ initialCall }: { initialCall: CallDetail }) {
     return []
   })()
 
-  const handleAnalyze = async () => {
-    setAnalyzing(true)
-    try {
-      const res = await fetch(`/api/calls/${call._id}/analyze`, { method: 'POST' })
-      if (res.ok) {
-        const updated = await fetch(`/api/calls/lead/${call.lead_id}`).then(r => r.json())
-        if (updated.success && updated.data) {
-          const fresh = updated.data.find((c: any) => c._id === call._id)
-          if (fresh) setCall(fresh)
+  useEffect(() => {
+    if (call.analyzed_at) return
+    
+    const interval = setInterval(async () => {
+      try {
+        const res = await fetch(`/api/calls/lead/${call.lead_id}`)
+        const data = await res.json()
+        if (data.success && data.data) {
+          const fresh = data.data.find((c: any) => c._id === call._id)
+          if (fresh && fresh.analyzed_at) {
+            setCall(fresh)
+          }
         }
+      } catch (e) {
+        console.error('Failed to poll call analysis', e)
       }
-    } catch (error) {
-      console.error(error)
-    } finally {
-      setAnalyzing(false)
-    }
-  }
+    }, 10000)
+    
+    return () => clearInterval(interval)
+  }, [call._id, call.lead_id, call.analyzed_at])
 
   const getSentimentColor = (s?: string | null) => {
     switch(s?.toLowerCase()) {
       case 'positive': return 'bg-emerald-500/10 text-emerald-600 border-emerald-500/20'
       case 'negative': return 'bg-destructive/10 text-destructive border-destructive/20'
       default: return 'bg-muted text-muted-foreground border-border'
+    }
+  }
+
+  const handleReanalyze = async () => {
+    try {
+      setIsReanalyzing(true)
+      const res = await fetch(`/api/calls/${call._id}/analyze`, { 
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ source: 'manual_broker_override' })
+      })
+      const data = await res.json()
+      if (data.success && data.data) {
+        setCall(data.data)
+        toast.success('Call re-analyzed successfully')
+      } else {
+        toast.error(data.error || 'Re-analysis failed')
+      }
+    } catch (err) {
+      toast.error('Failed to trigger re-analysis')
+    } finally {
+      setIsReanalyzing(false)
     }
   }
 
@@ -133,10 +161,16 @@ export function CallReviewClient({ initialCall }: { initialCall: CallDetail }) {
               <CardTitle className="text-sm flex items-center gap-2 text-muted-foreground">
                 <BrainCircuit className="w-4 h-4" /> AI Analysis
               </CardTitle>
-              {!isAnalyzed && (
-                <Button size="sm" onClick={handleAnalyze} disabled={analyzing} className="h-7 text-xs">
-                  {analyzing ? 'Analyzing...' : 'Analyze Now'}
-                </Button>
+              {!isAnalyzed ? (
+                <span className="text-xs text-muted-foreground animate-pulse">Analyzing automatically...</span>
+              ) : (
+                <button 
+                  onClick={handleReanalyze} 
+                  disabled={isReanalyzing}
+                  className="text-xs text-muted-foreground hover:text-primary transition-colors disabled:opacity-50"
+                >
+                  {isReanalyzing ? 'Analyzing...' : 'Re-analyze'}
+                </button>
               )}
             </CardHeader>
             <CardContent className="p-6">
@@ -186,7 +220,7 @@ export function CallReviewClient({ initialCall }: { initialCall: CallDetail }) {
                     </div>
                   )}
                 </div>
-              ) : analyzing ? (
+              ) : (
                 <div className="space-y-6">
                   <div>
                     <Skeleton className="h-3 w-20 mb-3" />
@@ -201,22 +235,15 @@ export function CallReviewClient({ initialCall }: { initialCall: CallDetail }) {
                     <Skeleton className="h-20 w-full" />
                   </div>
                 </div>
-              ) : (
-                <div className="flex flex-col items-center justify-center py-10 text-center border border-dashed rounded-lg bg-background">
-                  <div className="w-12 h-12 rounded-full bg-muted flex items-center justify-center mb-3">
-                    <BrainCircuit className="w-6 h-6 text-muted-foreground" />
-                  </div>
-                  <h3 className="text-sm font-medium">No Analysis Yet</h3>
-                  <p className="text-sm text-muted-foreground mt-1 max-w-[200px]">
-                    Click "Analyze Now" to generate insights, sentiment, and objections for this call.
-                  </p>
-                </div>
               )}
             </CardContent>
           </Card>
 
           {/* What Agent Did */}
           <ToolActivityPanel events={(call as any).tool_events || []} />
+
+          {/* Action Items List */}
+          <ActionItemsList callId={call._id} leadId={call.lead_id || ''} />
 
           <Card>
             <CardHeader className="bg-muted/30 border-b py-4">

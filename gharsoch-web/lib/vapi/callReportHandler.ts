@@ -57,6 +57,8 @@ function extractCallData(payload: any) {
       '',
     duration: call?.duration || msg?.duration || payload?.duration || computedDuration,
     endedReason: msg?.endedReason || msg?.ended_reason || call?.endedReason || payload?.endedReason || 'unknown',
+    vapiSummary: msg?.analysis?.summary || payload?.analysis?.summary || call?.analysis?.summary || '',
+    vapiSuccess: msg?.analysis?.successEvaluation || payload?.analysis?.successEvaluation || call?.analysis?.successEvaluation || '',
   }
 }
 
@@ -101,7 +103,7 @@ function scheduleRecordingFallback(callId: string) {
 export async function handleEndOfCallReport(payload: any, ctx: AgentRunContext) {
   const transcript = extractTranscript(payload)
   const recordingUrl = extractRecordingUrl(payload)
-  const { callId, assistantId, customerPhone, customerName, duration, endedReason } = extractCallData(payload)
+  const { callId, assistantId, customerPhone, customerName, duration, endedReason, vapiSummary, vapiSuccess } = extractCallData(payload)
 
   await ctx.think(
     'evaluation',
@@ -112,6 +114,19 @@ export async function handleEndOfCallReport(payload: any, ctx: AgentRunContext) 
   const existingCall = calls[0] || null
   const leads = await ctx.db.findMany('leads', customerPhone ? { phone: customerPhone } : { _id: null })
   const lead = leads[0] || null
+
+  // G2: Webhook coexistence logic
+  // If the log_call_outcome tool explicitly set the outcome, DO NOT overwrite it with Vapi's generic analysis
+  const toolLogged = existingCall?.tool_outcome_logged === true
+  
+  // Convert boolean/string Vapi success evaluation to our outcome string
+  let inferredOutcome = existingCall?.call_outcome || ''
+  if (!inferredOutcome && vapiSuccess !== '') {
+    inferredOutcome = (String(vapiSuccess).toLowerCase() === 'true') ? 'answered' : 'unanswered'
+  }
+
+  const outcomeToSave = toolLogged ? existingCall?.call_outcome : inferredOutcome
+  const summaryToSave = toolLogged ? existingCall?.call_summary : (existingCall?.call_summary || vapiSummary || '')
 
   const callRecord = {
     lead_id: lead?._id?.toString?.() || '',
@@ -124,8 +139,8 @@ export async function handleEndOfCallReport(payload: any, ctx: AgentRunContext) 
     call_type: existingCall?.call_type || 'voice_tool_call',
     duration,
     disposition: existingCall?.disposition || '',
-    call_outcome: existingCall?.call_outcome || '',
-    call_summary: existingCall?.call_summary || '',
+    call_outcome: outcomeToSave,
+    call_summary: summaryToSave,
     customer_availability: existingCall?.customer_availability || '',
     preferred_callback_time: existingCall?.preferred_callback_time || '',
     preferred_callback_days: existingCall?.preferred_callback_days || [],

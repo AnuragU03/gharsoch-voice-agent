@@ -6,11 +6,13 @@ const DB_NAME = 'test'
 const COLLECTION = 'appointments'
 const IST_TIMEZONE = 'Asia/Kolkata'
 
-export type SerializedAppointment = Omit<Appointment, '_id' | 'scheduled_at' | 'created_at' | 'updated_at'> & {
+export type SerializedAppointment = Omit<Appointment, '_id' | 'scheduled_at' | 'created_at' | 'updated_at' | 'source_action_item_id'> & {
   _id: string
   scheduled_at: string
   created_at: string
   updated_at: string
+  // G1: serialized ObjectId
+  source_action_item_id?: string | null
 }
 
 export type AppointmentDetail = SerializedAppointment & {
@@ -62,6 +64,8 @@ function serializeAppointment(appointment: any): SerializedAppointment {
     scheduled_at: toIso(appointment.scheduled_at) || new Date().toISOString(),
     created_at: toIso(appointment.created_at) || new Date().toISOString(),
     updated_at: toIso(appointment.updated_at) || new Date().toISOString(),
+    // G1: serialize action item back-link
+    source_action_item_id: appointment.source_action_item_id ? String(appointment.source_action_item_id) : null,
   }
 }
 
@@ -210,6 +214,13 @@ export const appointmentService = {
     scheduled_at: string
     status?: string
     notes?: string
+    // G1: new optional fields
+    broker_id?: string
+    calendar_event_id?: string | null
+    calendar_event_url?: string | null
+    calendar_provider?: 'google' | 'outlook' | null
+    source_action_item_id?: string | null
+    reminder_call_id?: string | null
   }) {
     const client = await clientPromise
     const db = client.db(DB_NAME)
@@ -238,6 +249,13 @@ export const appointmentService = {
       property_location: property.location || '',
       created_at: now,
       updated_at: now,
+      // G1: pass through new fields
+      broker_id: input.broker_id || (lead as any).broker_id || undefined,
+      calendar_event_id: input.calendar_event_id ?? null,
+      calendar_event_url: input.calendar_event_url ?? null,
+      calendar_provider: input.calendar_provider ?? null,
+      source_action_item_id: input.source_action_item_id ?? null,
+      reminder_call_id: input.reminder_call_id ?? null,
     }
 
     const result = await collection.insertOne(document)

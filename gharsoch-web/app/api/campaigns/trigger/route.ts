@@ -43,6 +43,21 @@ export async function POST(request: NextRequest) {
 
       const cooldownMins = parseInt(process.env.OUTBOUND_COOLDOWN_MINUTES || '240')
       if (await leadHasRecentOutboundCall(lead._id, cooldownMins)) {
+        // Log failed call due to cooldown
+        const calls = await getCollection('calls')
+        await calls.insertOne({
+          lead_id: lead._id.toString(),
+          broker_id: brokerId,
+          lead_phone: lead.phone,
+          status: 'failed',
+          call_status: 'failed',
+          failure_reason: 'cooldown_blocked',
+          direction: 'outbound',
+          call_type: 'broker_initiated',
+          created_at: new Date(),
+          updated_at: new Date(),
+        })
+
         return NextResponse.json({
           success: false,
           error: 'cooldown',
@@ -73,6 +88,21 @@ export async function POST(request: NextRequest) {
       }, undefined, propertiesContext)
 
       if (!result.success) {
+        // Log failed call due to Vapi/Network error
+        const calls = await getCollection('calls')
+        await calls.insertOne({
+          lead_id: lead._id.toString(),
+          broker_id: brokerId,
+          lead_phone: lead.phone,
+          status: 'failed',
+          call_status: 'failed',
+          failure_reason: result.error || 'vapi_transport_error',
+          direction: 'outbound',
+          call_type: 'broker_initiated',
+          created_at: new Date(),
+          updated_at: new Date(),
+        })
+
         return NextResponse.json({ success: false, error: result.error }, { status: 502 })
       }
 
@@ -88,6 +118,7 @@ export async function POST(request: NextRequest) {
         lead_id: lead._id.toString(),
         lead_name: lead.name || '',
         lead_phone: lead.phone,
+        broker_id: brokerId,
         agent_name: 'GharSoch AI',
         agent_id: '',
         campaign_id: '',
@@ -161,6 +192,20 @@ export async function POST(request: NextRequest) {
             lead_id: lead._id.toString(),
             reason: `Lead contacted within ${cooldownMins}m cooldown window`,
           })
+          
+          await callsCol.insertOne({
+            lead_id: lead._id.toString(),
+            broker_id: brokerId,
+            lead_phone: lead.phone,
+            status: 'failed',
+            call_status: 'failed',
+            failure_reason: 'cooldown_blocked',
+            direction: 'outbound',
+            call_type: 'campaign',
+            created_at: new Date(),
+            updated_at: new Date(),
+          })
+          
           continue
         }
 
@@ -190,6 +235,21 @@ export async function POST(request: NextRequest) {
           },
           propertiesContext
         )
+
+        if (!result.success) {
+          await callsCol.insertOne({
+            lead_id: lead._id.toString(),
+            broker_id: brokerId,
+            lead_phone: lead.phone,
+            status: 'failed',
+            call_status: 'failed',
+            failure_reason: result.error || 'vapi_transport_error',
+            direction: 'outbound',
+            call_type: 'campaign',
+            created_at: new Date(),
+            updated_at: new Date(),
+          })
+        }
 
         results.push({
           leadId: lead._id.toString(),

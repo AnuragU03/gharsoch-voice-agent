@@ -1,0 +1,197 @@
+'use client'
+
+import { useState, useEffect, useMemo } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
+import Link from 'next/link'
+import { ArrowLeft, Phone } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import type { SerializedLead } from '@/lib/services/leadService'
+import type { SerializedActionItem } from '@/lib/services/actionItemService'
+import { ActionItemsTab } from '@/components/leads/ActionItemsTab'
+import { PaymentsTab } from '@/components/leads/PaymentsTab'
+import { CallHistoryTab } from '@/components/leads/CallHistoryTab'
+import { deriveNextStep, lifecycleLabel, deriveLastContact } from '@/lib/ui/leadDerivations'
+import { LiveCallModal } from '@/components/leads/LiveCallModal'
+import { Info } from 'lucide-react'
+import type { SerializedCall } from '@/lib/services/callService'
+import { ProfileTab } from '@/components/leads/ProfileTab'
+
+export function CustomerDetailClient({ 
+  initialLead, 
+  initialActionItems,
+  initialCalls = []
+}: { 
+  initialLead: SerializedLead
+  initialActionItems: SerializedActionItem[]
+  initialCalls?: SerializedCall[]
+}) {
+  const router = useRouter()
+  const searchParams = useSearchParams()
+  const tab = searchParams?.get('tab') || 'profile'
+  
+  const [lead, setLead] = useState(initialLead)
+  const [actions, setActions] = useState(initialActionItems)
+  const [isLiveCallOpen, setIsLiveCallOpen] = useState(false)
+
+  const handleTabChange = (val: string) => {
+    router.replace(`/admin/leads/${lead._id}?tab=${val}`, { scroll: false })
+  }
+
+  const handleLeadUpdate = async (patch: Partial<SerializedLead>) => {
+    // Optimistic update
+    setLead({ ...lead, ...patch })
+    
+    try {
+      const res = await fetch(`/api/leads/${lead._id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch)
+      })
+      const data = await res.json()
+      if (data.success && data.data) {
+        setLead(data.data) // Refresh with server's representation
+        router.refresh() // To update SSR components (e.g. sidebar counts)
+      } else {
+        throw new Error('Failed to update lead')
+      }
+    } catch (e) {
+      console.error(e)
+      setLead(lead) // Revert optimistic update
+    }
+  }
+
+  const nextStep = useMemo(() => deriveNextStep(lead, actions), [lead, actions])
+  const lifecycle = useMemo(() => lifecycleLabel(lead, actions), [lead, actions])
+  const lastContact = useMemo(() => deriveLastContact(lead, initialCalls), [lead, initialCalls])
+
+  const handleStartCall = async () => {
+    setIsLiveCallOpen(true)
+    
+    try {
+      const res = await fetch('/api/campaigns/trigger', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ leadId: lead._id })
+      })
+      const data = await res.json()
+      if (!data.success) {
+        console.error('Failed to start call:', data.error || data.message)
+        if (data.error === 'cooldown') {
+          alert('Call blocked by cooldown: ' + data.message)
+          setIsLiveCallOpen(false)
+        }
+      }
+    } catch (e) {
+      console.error('Failed to start call', e)
+    }
+  }
+
+  return (
+    <div className="flex flex-col h-full space-y-4 max-w-5xl mx-auto w-full pb-10">
+      <div className="flex items-center space-x-2 text-sm text-muted-foreground mb-2">
+        <Link href="/admin/leads" className="hover:text-foreground flex items-center">
+          <ArrowLeft className="w-4 h-4 mr-1" />
+          Back to leads
+        </Link>
+      </div>
+
+      {(lead.dnd_status || lead.dnc_flag) && (
+        <div className="bg-destructive/10 border border-destructive text-destructive px-4 py-3 rounded-md flex items-center">
+          <span className="font-semibold mr-2">⚠️ Do Not Call</span> — customer requested no contact
+        </div>
+      )}
+
+      {/* Header Card Scaffold */}
+      <div className="bg-card border border-border rounded-xl p-6 shadow-sm">
+        <div className="flex justify-between items-start">
+          <div>
+            <div className="flex items-center space-x-3 mb-1">
+              <h1 className="text-2xl font-bold">{lead.name || 'Unnamed Lead'}</h1>
+              <Badge variant="secondary" className="capitalize">{lead.status?.replace('_', ' ') || 'New'}</Badge>
+            </div>
+            <div className="text-muted-foreground text-sm flex items-center space-x-4 mb-4">
+              <span>{lead.phone}</span>
+              <span>•</span>
+              <span>💰 {lead.budget_range || 'Unknown budget'}</span>
+              <span>•</span>
+              <span>📍 {lead.location_pref || lead.place || 'Unknown location'}</span>
+            </div>
+            
+            <div className="text-sm font-medium space-y-1">
+              <div className="flex items-center gap-2">
+                <span className="text-muted-foreground w-20">Lifecycle:</span> 
+                <span>{lifecycle}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-muted-foreground w-20">Next step:</span> 
+                <span className={nextStep.urgency === 'high' ? 'text-destructive font-semibold' : ''}>
+                  {nextStep.label}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-muted-foreground w-20">Last contact:</span> 
+                <span className="flex items-center gap-1">
+                  {lastContact.date ? new Date(lastContact.date).toLocaleDateString() : 'Never contacted'}
+                  {lastContact.source === 'call_history' && (
+                    <span title="Derived from call history" className="cursor-help text-muted-foreground">
+                      <Info className="w-3 h-3" />
+                    </span>
+                  )}
+                </span>
+              </div>
+            </div>
+          </div>
+          
+          <div className="flex flex-col items-end justify-between h-full space-y-6">
+            <div className="text-sm text-muted-foreground text-right">
+              Total calls: <span className="font-medium text-foreground">{lead.total_calls || 0}</span>
+            </div>
+            
+            <Button 
+              size="lg" 
+              className="rounded-full px-6 shadow-md" 
+              disabled={lead.dnd_status || lead.dnc_flag}
+              onClick={handleStartCall}
+            >
+              <Phone className="w-4 h-4 mr-2" />
+              Start Call
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      {/* Tabs */}
+      <Tabs value={tab} onValueChange={handleTabChange} className="w-full mt-6">
+        <TabsList className="grid w-full grid-cols-4 bg-muted/50 p-1 mb-6">
+          <TabsTrigger value="profile">Profile</TabsTrigger>
+          <TabsTrigger value="calls">Call History</TabsTrigger>
+          <TabsTrigger value="payments">Payments</TabsTrigger>
+          <TabsTrigger value="actions">Action Items</TabsTrigger>
+        </TabsList>
+        
+        <TabsContent value="profile" className="mt-0">
+          <div className="bg-card border rounded-lg p-6">
+            <ProfileTab lead={lead} onUpdate={handleLeadUpdate} />
+          </div>
+        </TabsContent>
+        <TabsContent value="calls" className="mt-0">
+          <CallHistoryTab leadId={lead._id} />
+        </TabsContent>
+        <TabsContent value="payments" className="mt-0">
+          <PaymentsTab leadId={lead._id} />
+        </TabsContent>
+        <TabsContent value="actions" className="mt-0">
+          <ActionItemsTab leadId={lead._id} actions={actions} setActions={setActions} />
+        </TabsContent>
+      </Tabs>
+
+      <LiveCallModal 
+        open={isLiveCallOpen} 
+        onOpenChange={setIsLiveCallOpen} 
+        lead={lead} 
+      />
+    </div>
+  )
+}

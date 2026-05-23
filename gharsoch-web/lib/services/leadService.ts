@@ -2,6 +2,7 @@ import clientPromise from '@/lib/mongodb'
 import { DEFAULT_LEAD } from '@/models/Lead'
 import type { Lead } from '@/models/Lead'
 import { ObjectId } from 'mongodb'
+import { applyLeadAliases, normalizeLeadWrite } from './leadFieldAliases'
 
 const DB_NAME = 'test'
 const COLLECTION = 'leads'
@@ -11,6 +12,7 @@ export type LeadPipelineStage = 'new' | 'contacted' | 'site_visit' | 'negotiatio
 export type SerializedLead = Omit<
   Lead,
   '_id' | 'created_at' | 'updated_at' | 'last_contacted_at' | 'next_follow_up_date'
+  | 'last_visit_date' | 'last_call_date'
 > & {
   _id: string
   created_at: string
@@ -21,6 +23,20 @@ export type SerializedLead = Omit<
   match_score?: number
   match_rationale?: string
   notes_history?: string[]
+
+  // G1: serialized date fields
+  last_visit_date?: string | null
+  last_call_date?: string | null
+
+  // G1: virtual aliases (populated by applyLeadAliases in Commit 3)
+  dnc_flag?: boolean
+  lead_source?: string | null
+
+  // G1: lazy-populated by paymentService (Commit 5, hydrated in G3)
+  payment_summary?: { total_committed: number; status: string; last_updated: string } | null
+
+  // G3.5: virtual field for whatsapp sent time
+  last_whatsapp_sent_at?: string | null
 }
 
 export type LeadPipelineStats = {
@@ -44,7 +60,7 @@ function toStringId(value: unknown) {
 }
 
 function serializeLead(lead: any): SerializedLead {
-  return {
+  return applyLeadAliases({
     ...lead,
     _id: String(lead._id),
     client_id: toStringId(lead.client_id),
@@ -53,7 +69,10 @@ function serializeLead(lead: any): SerializedLead {
     updated_at: toIso(lead.updated_at) || new Date().toISOString(),
     last_contacted_at: toIso(lead.last_contacted_at),
     next_follow_up_date: toIso(lead.next_follow_up_date),
-  }
+    // G1: serialize Myra-parity date fields
+    last_visit_date: toIso(lead.last_visit_date),
+    last_call_date: toIso(lead.last_call_date),
+  })
 }
 
 function byRecentTimestamp(a: any, b: any) {
@@ -151,6 +170,43 @@ export const leadService = {
       }
     )
   },
+
+  async getById(leadId: string): Promise<SerializedLead | null> {
+    const collection = await getCollection()
+    let _id: ObjectId
+    try {
+      _id = new ObjectId(leadId)
+    } catch (e) {
+      return null
+    }
+    const lead = await collection.findOne({ _id, is_deleted: { $ne: true } })
+    return lead ? serializeLead(lead) : null
+  },
+
+  async update(leadId: string, brokerId: string, patch: Partial<Lead>): Promise<boolean> {
+    const collection = await getCollection()
+    const _id = new ObjectId(leadId)
+    
+    // Convert aliased writes (dnd_status, source) if passed
+    const normalizedPatch = normalizeLeadWrite(patch)
+    
+    const updateDoc = {
+      ...normalizedPatch,
+      updated_at: new Date()
+    }
+    
+    // Prevent these fields from being overwritten blindly
+    delete (updateDoc as any)._id
+    delete (updateDoc as any).broker_id
+    delete (updateDoc as any).created_at
+    
+    const result = await collection.updateOne(
+      { _id, broker_id: brokerId, is_deleted: { $ne: true } },
+      { $set: updateDoc }
+    )
+    
+    return result.modifiedCount > 0
+  },
 }
 
 export interface CreateLeadInput {
@@ -186,15 +242,18 @@ export async function createLead(input: CreateLeadInput): Promise<CreateLeadResu
     throw new Error("createLead: valid non-empty broker_id is required");
   }
 
+  // G1: normalize Myra field names (dnc_flag → dnd_status, lead_source → source)
+  const normalizedInput = normalizeLeadWrite(input) as CreateLeadInput;
+
   const leads = await getCollection();
-  const normalizedPhone = (input.phone || '').replace(/[^0-9+]/g, '');
-  const normalizedLocation = (input.location_pref || '').trim();
+  const normalizedPhone = (normalizedInput.phone || '').replace(/[^0-9+]/g, '');
+  const normalizedLocation = (normalizedInput.location_pref || '').trim();
 
   // Dedup check (B5)
   if (normalizedPhone) {
     const existing = await leads.findOne({
       phone: normalizedPhone,
-      broker_id: input.broker_id,
+      broker_id: normalizedInput.broker_id,
       is_deleted: { $ne: true }
     });
     
@@ -203,15 +262,15 @@ export async function createLead(input: CreateLeadInput): Promise<CreateLeadResu
     }
   }
 
-  const { broker_id, ...restInput } = input;
+  const { broker_id, ...restInput } = normalizedInput;
 
   const leadDoc = {
     ...DEFAULT_LEAD,
     ...restInput,
     phone: normalizedPhone,
     location_pref: normalizedLocation,
-    next_follow_up_date: input.next_follow_up_date ? new Date(input.next_follow_up_date) : null,
-    broker_id: input.broker_id,    // last to ensure it cannot be overridden
+    next_follow_up_date: normalizedInput.next_follow_up_date ? new Date(normalizedInput.next_follow_up_date) : null,
+    broker_id: normalizedInput.broker_id,    // last to ensure it cannot be overridden
     is_deleted: false,
     created_at: new Date(),
     updated_at: new Date(),

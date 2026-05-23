@@ -5,6 +5,33 @@ export default async function getCallCollection() {
   return await getCollection('calls')
 }
 
+export interface TranscriptSegment {
+  speaker: 'agent' | 'customer'
+  text: string
+  /** Seconds offset from call start */
+  timestamp: number
+  language?: string
+}
+
+export interface ObjectionEntry {
+  category:
+    | 'price' | 'location' | 'timing' | 'layout' | 'competition'
+    | 'family_decision' | 'financing' | 'construction_quality'
+    | 'possession_timeline' | 'other'
+  detail: string
+  resolution_attempted?: string
+  resolved: boolean
+  logged_at: Date
+}
+
+export interface ToolEvent {
+  tool_name: string
+  args_summary?: string
+  result_summary?: string
+  success: boolean
+  occurred_at: Date
+}
+
 export interface Call {
   _id?: ObjectId
   lead_id: string
@@ -17,6 +44,11 @@ export interface Call {
   call_type: string
   duration: number
   disposition: string
+  /**
+   * Free-string call outcome. Myra's preferred enum subset:
+   * 'appointment_booked' | 'callback_requested' | 'not_interested_now' |
+   * 'hard_no' | 'dnc_requested' | 'no_answer' | 'customer_busy_reschedule'
+   */
   call_outcome: string
   call_summary: string
   customer_availability: string
@@ -33,9 +65,33 @@ export interface Call {
   transcript: string
   trai_compliant: boolean
   call_status: string
+  status?: string // Used for UI status/failed
+  failure_reason?: string
   vapi_call_id: string
   created_at: Date
   updated_at: Date
+
+  // --- G1: Myra analysis-parity fields (all optional) ---
+  /** Multi-tenant scoping — backfilled from lead.broker_id in Commit 7 */
+  broker_id?: string
+  /** Languages detected during the call */
+  languages_detected?: string[]
+  /** Structured transcript with speaker attribution and timestamps */
+  transcript_segments?: TranscriptSegment[]
+  /** Sentiment score (1–10) from Call Insight Agent */
+  sentiment_score?: number | null
+  sentiment_label?: 'positive' | 'neutral' | 'negative' | null
+  /** Escalation tracking */
+  escalation_flag?: boolean
+  escalation_reason?: string | null
+  /** Structured objection log from call analysis */
+  objections_logged?: ObjectionEntry[]
+  /** Every Vapi tool call during this call */
+  tool_events?: ToolEvent[]
+  /** Full Call Insight Agent JSON envelope */
+  analysis?: Record<string, any> | null
+  analyzed_at?: Date | null
+  analyzed_by?: string | null
 }
 
 export const DEFAULT_CALL: Omit<Call, '_id'> = {

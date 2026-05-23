@@ -76,6 +76,49 @@ async function createIndexes() {
       console.error('❌ Failed to create brokerages indexes:', err.message)
     }
 
+    // G1 — action_items indexes
+    console.log('\nCreating G1 action_items indexes...')
+    try {
+      const actionItemsCol = db.collection('action_items')
+      await actionItemsCol.createIndex({ broker_id: 1, status: 1, due_date: 1 })           // dashboard list
+      await actionItemsCol.createIndex({ lead_id: 1, status: 1 })                           // customer detail tab
+      await actionItemsCol.createIndex({ call_id: 1, action_type: 1 })                      // idempotency for call_insight source
+      await actionItemsCol.createIndex(
+        { source_idempotency_key: 1 },
+        { unique: true, sparse: true }                                                       // hard dedup
+      )
+      await actionItemsCol.createIndex({ is_deleted: 1, deleted_at: 1 })                    // soft-delete filter
+      console.log('✅ action_items indexes created')
+    } catch (err) {
+      console.error('❌ Failed to create action_items indexes:', err.message)
+    }
+
+    // G1 — payments indexes
+    console.log('\nCreating G1 payments indexes...')
+    try {
+      const paymentsCol = db.collection('payments')
+      await paymentsCol.createIndex({ broker_id: 1, payment_status: 1, commitment_date: -1 })  // dashboard list
+      await paymentsCol.createIndex({ lead_id: 1, created_at: -1 })                             // customer detail
+      await paymentsCol.createIndex({ call_id: 1 })                                              // call link
+      await paymentsCol.createIndex({ is_deleted: 1, deleted_at: 1 })                            // soft-delete filter
+      console.log('✅ payments indexes created')
+    } catch (err) {
+      console.error('❌ Failed to create payments indexes:', err.message)
+    }
+
+    // G3.5 — whatsapp_log indexes
+    console.log('\nCreating G3.5 whatsapp_log indexes...')
+    try {
+      const whatsappLogCol = db.collection('whatsapp_log')
+      await whatsappLogCol.createIndex({ broker_id: 1, created_at: -1 })
+      await whatsappLogCol.createIndex({ lead_id: 1, created_at: -1 })
+      await whatsappLogCol.createIndex({ delivery_status: 1, created_at: -1 })
+      await whatsappLogCol.createIndex({ call_id: 1 }, { sparse: true })
+      await whatsappLogCol.createIndex({ is_deleted: 1, deleted_at: 1 })
+      console.log('✅ whatsapp_log indexes created')
+    } catch (err) {
+      console.error('❌ Failed to create whatsapp_log indexes:', err.message)
+    }
 
   } catch (error) {
     console.error('Database connection error:', error);

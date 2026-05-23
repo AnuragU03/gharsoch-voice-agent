@@ -6,12 +6,16 @@ export async function getSidebarCounts(): Promise<{
   clients: number
   appointments: number
   pendingUsers: number
+  actionItems: number
+  whatsappFailures: number
 }> {
   try {
     const leadsCollection = await getCollection('leads')
     const clientsCollection = await getCollection('clients')
     const appointmentsCollection = await getCollection('appointments')
     const usersCollection = await getCollection('users')
+    const actionItemsCollection = await getCollection('action_items')
+    const whatsappLogCollection = await getCollection('whatsapp_log')
 
     const todayStart = new Date()
     // Convert to IST offset loosely or just use local startOfDay if running on server
@@ -26,7 +30,7 @@ export async function getSidebarCounts(): Promise<{
     const istTomorrow = new Date(istNow.getTime() + 24 * 60 * 60 * 1000)
     const endOfIstDay = new Date(istTomorrow.getTime() - istOffset)
 
-    const [leads, clients, appointments, pendingUsers] = await Promise.all([
+    const [leads, clients, appointments, pendingUsers, actionItems, whatsappFailures] = await Promise.all([
       leadsCollection.countDocuments({ is_deleted: { $ne: true }, status: { $nin: ['closed', 'lost', 'won'] } }),
       clientsCollection.countDocuments({ is_deleted: { $ne: true }, conversion_status: { $in: ['pending', 'converting'] } }),
       appointmentsCollection.countDocuments({
@@ -37,11 +41,14 @@ export async function getSidebarCounts(): Promise<{
         },
       }),
       usersCollection.countDocuments({ status: 'pending_approval' }),
+      // G1: count all pending action items (global — broker scoping added in G2)
+      actionItemsCollection.countDocuments({ is_deleted: { $ne: true }, status: 'pending' }),
+      whatsappLogCollection.countDocuments({ is_deleted: { $ne: true }, delivery_status: { $in: ['sandbox_failed', 'production_failed'] } }),
     ])
 
-    return { leads, clients, appointments, pendingUsers }
+    return { leads, clients, appointments, pendingUsers, actionItems, whatsappFailures }
   } catch (error) {
     console.error('[SidebarCountsService] Error fetching counts:', error)
-    return { leads: 0, clients: 0, appointments: 0, pendingUsers: 0 }
+    return { leads: 0, clients: 0, appointments: 0, pendingUsers: 0, actionItems: 0, whatsappFailures: 0 }
   }
 }

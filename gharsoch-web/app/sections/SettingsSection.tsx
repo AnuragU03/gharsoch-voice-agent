@@ -6,6 +6,8 @@ import { toast } from '@/lib/toast'
 import { updateSettingAction } from '@/app/actions/settings'
 import type { SystemConfig, ConfigKey, IntegrationStatus } from '@/lib/services/systemConfigService'
 import type { PillVariant } from '@/components/Pill'
+import { WhatsappBadge } from '@/components/settings/WhatsappBadge'
+import { CalendarSyncToggle } from '@/components/settings/CalendarSyncToggle'
 
 /* ── toggle switch ──────────────────────────────────────── */
 
@@ -166,6 +168,80 @@ function IntegrationRow({ integration }: { integration: IntegrationStatus }) {
   )
 }
 
+/* ── availability editor ──────────────────────────────────── */
+
+function AvailabilityEditor({ slots, onSave }: { slots: string[], onSave: (slots: string[]) => Promise<any> }) {
+  const [optimistic, setOptimistic] = useState<string[]>(slots)
+  const [pending, startTransition] = useTransition()
+  const [newSlot, setNewSlot] = useState('10:00')
+
+  const handleAdd = () => {
+    if (!newSlot || optimistic.includes(newSlot)) return
+    const updated = [...optimistic, newSlot].sort()
+    setOptimistic(updated)
+    startTransition(async () => {
+      try {
+        await onSave(updated)
+        toast(`Added slot ${newSlot}`)
+      } catch {
+        setOptimistic(optimistic)
+        toast('Failed to add slot')
+      }
+    })
+  }
+
+  const handleRemove = (slot: string) => {
+    const updated = optimistic.filter(s => s !== slot)
+    setOptimistic(updated)
+    startTransition(async () => {
+      try {
+        await onSave(updated)
+        toast(`Removed slot ${slot}`)
+      } catch {
+        setOptimistic(optimistic)
+        toast('Failed to remove slot')
+      }
+    })
+  }
+
+  return (
+    <div style={{ padding: '16px 18px' }}>
+      <div style={{ fontSize: 13.5, fontWeight: 500, marginBottom: 12 }}>Meeting Slots</div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
+        {optimistic.length === 0 && <span style={{ fontSize: 13, color: 'var(--ink-3)' }}>No slots configured.</span>}
+        {optimistic.map(slot => (
+          <div key={slot} style={{ display: 'flex', alignItems: 'center', background: 'var(--surface-3)', padding: '4px 8px', borderRadius: 6, fontSize: 13, gap: 6 }}>
+            {slot}
+            <button 
+              onClick={() => handleRemove(slot)} 
+              disabled={pending}
+              style={{ background: 'transparent', border: 'none', cursor: 'pointer', opacity: 0.5, padding: 0 }}
+            >
+              ×
+            </button>
+          </div>
+        ))}
+      </div>
+      <div style={{ display: 'flex', gap: 8 }}>
+        <input 
+          type="time" 
+          value={newSlot} 
+          onChange={e => setNewSlot(e.target.value)} 
+          disabled={pending}
+          style={{ padding: '6px 10px', borderRadius: 6, border: '1px solid var(--hairline)', background: 'var(--surface-2)', fontSize: 13, outline: 'none' }}
+        />
+        <button 
+          onClick={handleAdd} 
+          disabled={pending || !newSlot}
+          className="btn sm"
+        >
+          Add slot
+        </button>
+      </div>
+    </div>
+  )
+}
+
 /* ── panel wrapper ──────────────────────────────────────── */
 
 function SettingsPanel({ title, children }: { title: string; children: React.ReactNode }) {
@@ -261,8 +337,18 @@ export function SettingsSection({ config }: { config: SystemConfig }) {
         />
       </SettingsPanel>
 
+      {/* Broker Availability */}
+      <SettingsPanel title="Broker Availability">
+        <AvailabilityEditor 
+          slots={config.broker_availability || []} 
+          onSave={(slots) => updateSettingAction('broker_availability', slots)} 
+        />
+      </SettingsPanel>
+
       {/* Integrations */}
       <SettingsPanel title="Integrations">
+        <WhatsappBadge />
+        <CalendarSyncToggle />
         {config.integrations.map(integration => (
           <IntegrationRow key={integration.name} integration={integration} />
         ))}

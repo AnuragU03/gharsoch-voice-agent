@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { runAgent } from '@/lib/runAgent'
 import { ObjectId } from 'mongodb'
 import { leadHasRecentOutboundCall } from '@/lib/services/callService'
+import { createCalendarEvent, updateCalendarEvent, deleteCalendarEvent, fetchCalendarEvent } from '@/lib/services/googleCalendarService'
 
 export const dynamic = 'force-dynamic'
 
@@ -28,7 +29,75 @@ function formatTimeIST(d: Date): string {
  * The Appointment Guardian — daily 09:00 IST
  * Finds appointments in the next 24 h with reminder_sent=false, triggers
  * the Vapi reminder assistant, then marks reminder_sent=true.
+ * Also performs Google Calendar sync reconciliation for the next 14 days.
  */
+
+async function reconcileCalendarEvents(ctx: any) {
+  // Get appointments scheduled in next 14 days
+  const now = new Date()
+  const fourteenDays = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000)
+  const upcoming = await ctx.db.findMany('appointments', {
+    scheduled_at: { $gte: now, $lte: fourteenDays },
+    is_deleted: { $ne: true },
+  })
+
+  let reconciledCount = 0
+
+  for (const appt of upcoming) {
+    const broker = await ctx.db.findOne('users', { _id: new ObjectId(appt.broker_id) })
+    if (broker && broker.google_calendar_enabled === false) continue
+
+    // Case 1: cancelled appointment with event → delete event
+    if (appt.status === 'cancelled' && appt.calendar_event_id) {
+      await deleteCalendarEvent(appt.broker_id, appt.calendar_event_id)
+      await ctx.db.updateOne('appointments', { _id: appt._id }, { $unset: { calendar_event_id: '', calendar_event_url: '' } })
+      reconciledCount++
+      continue
+    }
+
+    // Case 2: active appointment with no event → create (catches failed initial creates)
+    if (appt.status !== 'cancelled' && !appt.calendar_event_id) {
+      const property = await ctx.db.findOne('properties', { _id: new ObjectId(appt.property_id) })
+      const lead = await ctx.db.findOne('leads', { _id: new ObjectId(appt.lead_id) })
+      if (!lead || !property) continue
+
+      const cal = await createCalendarEvent(appt.broker_id, {
+        lead_name: lead.name,
+        lead_phone: lead.phone,
+        property_title: property.title || 'Site Visit',
+        property_location: property.location || '',
+        broker_name: broker?.name || 'Your Broker',
+        notes: appt.notes || '',
+        lead_id: appt.lead_id,
+        scheduled_at: appt.scheduled_at
+      })
+      if (cal.ok && cal.event_id) {
+        await ctx.db.updateOne('appointments', { _id: appt._id },
+          { $set: { calendar_event_id: cal.event_id, calendar_event_url: cal.event_url, calendar_provider: 'google' } })
+        reconciledCount++
+      }
+      // Rate limit to respect API quotas
+      await new Promise(r => setTimeout(r, 200))
+      continue
+    }
+
+    // Case 3: active appointment with event but scheduled_at drifted → update
+    if (appt.status !== 'cancelled' && appt.calendar_event_id) {
+      const event = await fetchCalendarEvent(appt.broker_id, appt.calendar_event_id)
+      if (event && event.start?.dateTime && new Date(event.start.dateTime).getTime() !== new Date(appt.scheduled_at).getTime()) {
+        await updateCalendarEvent(appt.broker_id, appt.calendar_event_id, { scheduled_at: appt.scheduled_at })
+        reconciledCount++
+      }
+      await new Promise(r => setTimeout(r, 200))
+    }
+  }
+
+  await ctx.act('calendar_reconciliation', `Reconciled ${reconciledCount} appointments`, { 
+    parameters: { total_upcoming: upcoming.length },
+    result: { reconciled_count: reconciledCount }
+  })
+}
+
 export async function POST(request: NextRequest) {
   // ── Auth ────────────────────────────────────────────────────────────────
   const cronSecret = process.env.CRON_SECRET
@@ -185,6 +254,9 @@ export async function POST(request: NextRequest) {
           `Processed ${dueAppointments.length} appointments. Triggered ${triggeredCount} reminder calls. Skipped ${skippedDnd} DND leads.`,
           { confidence: 0.95, metadata: { triggered: triggeredCount, skipped_dnd: skippedDnd, total: dueAppointments.length } }
         )
+
+        // ── G3.5: Calendar Reconciliation ──────────────────────────────────
+        await reconcileCalendarEvents(ctx)
 
         return {
           triggered_calls: triggeredCount,

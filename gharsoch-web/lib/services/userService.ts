@@ -26,6 +26,8 @@ export type SerializedUser = {
   last_login_at: string
   promoted_by_user_id?: string | null
   promoted_at?: string | null
+  google_calendar_enabled?: boolean
+  google_calendar_id?: string
 }
 
 export type BrokerageInput = {
@@ -80,6 +82,8 @@ function serializeUser(doc: any, brokerage?: any): SerializedUser {
     last_login_at: dateToIso(doc.last_login_at),
     promoted_by_user_id: doc.promoted_by_user_id?.toString?.() ?? null,
     promoted_at: doc.promoted_at ? dateToIso(doc.promoted_at) : null,
+    google_calendar_enabled: doc.google_calendar_enabled ?? true, // default opt-out
+    google_calendar_id: doc.google_calendar_id || 'primary',
   }
 }
 

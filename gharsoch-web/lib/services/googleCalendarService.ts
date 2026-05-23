@@ -1,0 +1,130 @@
+import { calendar } from '@/lib/googleCalendar'
+import { getCollection } from '@/lib/mongodb'
+import { ObjectId } from 'mongodb'
+
+export interface CalendarEventInput {
+  lead_name: string
+  lead_phone: string
+  property_title: string
+  property_location: string
+  broker_name: string
+  notes?: string
+  lead_id: string
+  scheduled_at: Date
+}
+
+export interface CalendarEventResult {
+  ok: boolean
+  event_id?: string
+  event_url?: string
+  error?: string
+}
+
+function getEventBody(input: CalendarEventInput) {
+  const start = new Date(input.scheduled_at)
+  // Assuming 1 hour default duration for site visit / appointment
+  const end = new Date(start.getTime() + 60 * 60 * 1000)
+
+  return {
+    summary: `${input.lead_name} — ${input.property_title || 'Site Visit'}`,
+    description: `Lead: ${input.lead_name}\nPhone: ${input.lead_phone}\nProperty: ${input.property_title} @ ${input.property_location}\nBroker: ${input.broker_name}\nNotes: ${input.notes || ''}\n\nGharSoch lead: https://gharsoch.tech/admin/leads/${input.lead_id}`,
+    start: { dateTime: start.toISOString(), timeZone: 'Asia/Kolkata' },
+    end: { dateTime: end.toISOString(), timeZone: 'Asia/Kolkata' },
+    reminders: { useDefault: false, overrides: [{ method: 'popup', minutes: 60 }] }
+  }
+}
+
+async function getCalendarId(broker_id: string): Promise<string> {
+  const users = await getCollection('users')
+  const broker = await users.findOne({ _id: new ObjectId(broker_id) })
+  return broker?.google_calendar_id || 'primary'
+}
+
+export async function createCalendarEvent(broker_id: string, input: CalendarEventInput): Promise<CalendarEventResult> {
+  try {
+    const calendarId = await getCalendarId(broker_id)
+    const eventBody = getEventBody(input)
+
+    const response = await calendar.events.insert({
+      calendarId,
+      requestBody: eventBody,
+    })
+
+    return {
+      ok: true,
+      event_id: response.data.id || undefined,
+      event_url: response.data.htmlLink || undefined
+    }
+  } catch (err: any) {
+    return { ok: false, error: err.message }
+  }
+}
+
+export async function updateCalendarEvent(broker_id: string, event_id: string, patch: Partial<CalendarEventInput>): Promise<CalendarEventResult> {
+  try {
+    const calendarId = await getCalendarId(broker_id)
+    
+    // First fetch existing to see if we need full input, but here we assume patch might only contain scheduled_at 
+    // To properly update, we might just patch the fields provided.
+    // If it's just a time update, we only need to update start and end.
+    
+    let requestBody: any = {}
+    
+    if (patch.scheduled_at) {
+      const start = new Date(patch.scheduled_at)
+      const end = new Date(start.getTime() + 60 * 60 * 1000)
+      requestBody.start = { dateTime: start.toISOString(), timeZone: 'Asia/Kolkata' }
+      requestBody.end = { dateTime: end.toISOString(), timeZone: 'Asia/Kolkata' }
+    }
+    
+    if (patch.lead_name || patch.property_title) {
+       // Only partial summary update might not be safe without all fields, but we try:
+       // For this G3.5 phase, schedule_appointment only triggers update if time drifted.
+    }
+
+    const response = await calendar.events.patch({
+      calendarId,
+      eventId: event_id,
+      requestBody,
+    })
+
+    return {
+      ok: true,
+      event_id: response.data.id || undefined,
+      event_url: response.data.htmlLink || undefined
+    }
+  } catch (err: any) {
+    return { ok: false, error: err.message }
+  }
+}
+
+export async function deleteCalendarEvent(broker_id: string, event_id: string): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const calendarId = await getCalendarId(broker_id)
+    await calendar.events.delete({
+      calendarId,
+      eventId: event_id,
+    })
+    return { ok: true }
+  } catch (err: any) {
+    // 404 is fine if it's already gone
+    if (err.code === 404 || err.status === 404) {
+       return { ok: true }
+    }
+    return { ok: false, error: err.message }
+  }
+}
+
+export async function fetchCalendarEvent(broker_id: string, event_id: string) {
+  try {
+    const calendarId = await getCalendarId(broker_id)
+    const response = await calendar.events.get({
+      calendarId,
+      eventId: event_id,
+    })
+    return response.data
+  } catch (err: any) {
+    if (err.code === 404 || err.status === 404) return null
+    throw err
+  }
+}

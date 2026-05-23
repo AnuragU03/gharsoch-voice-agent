@@ -12,6 +12,7 @@ export type ConfigKey =
   | 'auto_call_hot_leads'
   | 'reasoning_summaries_enabled'
   | 'dnc_enforcement'
+  | 'broker_availability'
 
 export type IntegrationStatus = {
   name: string
@@ -28,6 +29,7 @@ export type SystemConfig = {
   trai_window_start: string // "09:00"
   trai_window_end: string   // "21:00"
   data_retention_days: number
+  broker_availability: string[]
   integrations: IntegrationStatus[]
   updated_at: string | null
 }
@@ -41,6 +43,7 @@ const DEFAULTS: SystemConfig = {
   trai_window_start: '09:00',
   trai_window_end: '21:00',
   data_retention_days: 90,
+  broker_availability: ['09:00', '10:00', '11:00', '12:00', '14:00', '15:00', '16:00', '17:00'],
   integrations: [
     { name: 'Vapi (Telephony)', status: 'connected', meta: 'Outbound voice calls · Webhooks active' },
     { name: 'Twilio / Exotel', status: 'connected', meta: 'SMS fallback · Number masking' },

@@ -33,6 +33,15 @@ export async function dispatchTool(
       return await appointmentRescheduleTool(args, ctx)
     case 'cancel_appointment':
       return await appointmentCancelTool(args, ctx)
+    // G2 Defensive Logging: These tools should use per-tool URLs configured in Vapi, not the central webhook
+    case 'get_customer_context':
+    case 'check_availability':
+    case 'log_objection':
+    case 'schedule_appointment':
+    case 'flag_escalation':
+    case 'log_call_outcome':
+    case 'update_lead_status':
+      throw new Error(`Misconfiguration: Tool ${toolName} requires a per-tool server URL in Vapi.`)
     default:
       throw new Error(`Unsupported Vapi tool: ${toolName}`)
   }

@@ -16,6 +16,11 @@ export interface User {
   last_login_at: Date
   promoted_by_user_id?: ObjectId | null
   promoted_at?: Date | null
+  // G2: Myra availability slots for the assistant
+  availability_slots?: Array<{ day: string; start: string; end: string }>
+  // G3.5: Google Calendar Sync
+  google_calendar_enabled?: boolean
+  google_calendar_id?: string
 }
 
 export const DEFAULT_USER_ROLE: UserRole = 'broker'

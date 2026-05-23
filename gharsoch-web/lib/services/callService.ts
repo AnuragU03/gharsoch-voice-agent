@@ -5,11 +5,13 @@ import { ObjectId } from 'mongodb'
 const DB_NAME = 'test'
 const COLLECTION = 'calls'
 
-export type SerializedCall = Omit<Call, '_id' | 'created_at' | 'updated_at' | 'follow_up_date'> & {
+export type SerializedCall = Omit<Call, '_id' | 'created_at' | 'updated_at' | 'follow_up_date' | 'analyzed_at'> & {
   _id: string
   created_at: string
   updated_at: string
   follow_up_date: string | null
+  // G1: serialized analysis timestamp
+  analyzed_at?: string | null
 }
 
 export type CallDetail = SerializedCall & {
@@ -83,6 +85,8 @@ function serializeCall(call: any): SerializedCall {
     created_at: toIso(call.created_at) || new Date().toISOString(),
     updated_at: toIso(call.updated_at) || new Date().toISOString(),
     follow_up_date: toIso(call.follow_up_date),
+    // G1: serialize analysis timestamp
+    analyzed_at: toIso(call.analyzed_at),
   }
 }
 

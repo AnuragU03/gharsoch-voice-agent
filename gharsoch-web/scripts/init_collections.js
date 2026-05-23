@@ -25,7 +25,7 @@ async function initCollections() {
     console.log('📦 Existing collections:', collections)
 
     // Collections that must exist
-    const required = ['agent_logs', 'leads', 'clients', 'properties', 'appointments', 'calls', 'campaigns']
+    const required = ['agent_logs', 'leads', 'clients', 'properties', 'appointments', 'calls', 'campaigns', 'action_items', 'payments', 'whatsapp_log']
 
     for (const name of required) {
       if (!collections.includes(name)) {

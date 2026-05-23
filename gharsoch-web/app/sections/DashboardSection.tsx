@@ -9,6 +9,7 @@ import { LivePulse } from '@/components/LivePulse'
 import { NewClientModal } from '@/components/modals/NewClientModal'
 import { Pill, type PillVariant } from '@/components/Pill'
 import { RunDetailDrawer } from '@/components/RunDetailDrawer'
+import { PendingActionsWidget } from '@/components/dashboard/PendingActionsWidget'
 import { useUserRole } from '@/lib/auth/useUserRole'
 import { toast } from '@/lib/toast'
 import type { AgentDashboardRun } from '@/lib/services/agentDashboardService'
@@ -427,6 +428,7 @@ export function DashboardSection({ data }: { data: DashboardData }) {
               }}
             />
             <UrgentLeadsPanel leads={data.urgent_leads} />
+            <PendingActionsWidget />
           </div>
 
           <div className="dashboard-side dash-stack">

@@ -123,6 +123,13 @@ export async function triggerOutboundCall(
       endCallMessage: 'Thank you for your time. Have a great day!',
     }
 
+    console.log('[vapi-trigger] Sending to Vapi:', JSON.stringify({
+      assistant_id: params.assistantId,
+      variable_values: finalVariableValues,
+      current_date_check: finalVariableValues.current_date_human_ist,
+      current_date_actual_now: new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }),
+    }))
+
     opts?.logHook?.({
       stage: 'request',
       operation: 'triggerOutboundCall',

@@ -72,7 +72,18 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json()
     payload = extractToolPayload(body)
-    
+
+    // Log raw Vapi args for future mismatch debugging
+    console.log('[schedule_appointment] Received args:', JSON.stringify({
+      scheduled_at: payload.args.scheduled_at,
+      preferred_date: payload.args.preferred_date || payload.args.date,
+      preferred_time: payload.args.preferred_time || payload.args.time,
+      property_id: payload.args.property_id || payload.args.propertyId,
+      notes: payload.args.notes,
+      vapi_call_id: payload.vapiCallId,
+      all_arg_keys: Object.keys(payload.args),
+    }))
+
     const { broker_id, lead_id, call_doc_id, lead } = await resolveCallContext(payload.vapiCallId, payload.metadata)
     
     if (!lead_id) {
@@ -204,15 +215,32 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const resultString = `Appointment successfully booked for ${scheduledAt.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}.`
+    const spokenDate = scheduledAt.toLocaleString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      weekday: 'long',
+      month: 'long',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+    })
+
+    console.log('[schedule_appointment] Booked:', {
+      raw_iso: scheduledAt.toISOString(),
+      spoken_IST: spokenDate,
+      vapi_call_id: payload.vapiCallId,
+    })
+
+    const resultString = `Appointment confirmed for ${spokenDate} IST.`
+    const llmInstruction = `${resultString} Tell the customer: 'Done, ${spokenDate} ko milte hain.' If this date differs from what you said earlier, IMMEDIATELY correct yourself and tell the customer the actual booked date.`
 
     await recordToolEvent(payload.vapiCallId, {
       tool_name: payload.toolName,
       success: true,
-      result_summary: resultString
+      result_summary: resultString,
     })
 
-    return toolSuccess(payload.toolCallId, resultString)
+    return toolSuccess(payload.toolCallId, llmInstruction)
   } catch (error: any) {
     console.error('[VapiTool] schedule_appointment error:', error)
     if (payload && payload.toolCallId) {

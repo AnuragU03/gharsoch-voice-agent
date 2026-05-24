@@ -15,7 +15,7 @@ export async function tryAcquireLeadLock(
   leadId: string | ObjectId,
   acquirer: string,
   reason: string,
-  ttlMinutes: number = 10
+  ttlMinutes: number = 30
 ): Promise<boolean> {
   const locks = await getCollection('lead_locks')
   const now = new Date()

@@ -195,10 +195,7 @@ export async function handleEndOfCallReport(payload: any, ctx: AgentRunContext) 
   })
 
   // Fire and forget auto-analysis
-  const finalCallId = existingCall?._id?.toString?.() || (lead ? callId : null) // We need _id or we need to query by vapi_call_id
-  
   if (transcript && !existingCall?.analyzed_at) {
-    // If it's a new call, we need to fetch the _id we just inserted
     let targetId = existingCall?._id?.toString?.()
     if (!targetId && callId) {
       const updatedCall = await ctx.db.findOne('calls', { vapi_call_id: callId })
@@ -206,8 +203,36 @@ export async function handleEndOfCallReport(payload: any, ctx: AgentRunContext) 
     }
 
     if (targetId) {
+      // Canary log — confirms auto-analyze was attempted (queryable from Atlas)
+      const execLogs = await getCollection('agent_execution_logs')
+      await execLogs.insertOne({
+        agent_name: 'auto_analyze_trigger',
+        call_id: targetId,
+        lead_id: existingCall?.lead_id || '',
+        broker_id: existingCall?.broker_id || '',
+        message: 'Auto-analyze triggered after end-of-call-report',
+        metadata: {
+          has_transcript: true,
+          transcript_length: transcript.length,
+          already_analyzed: false,
+        },
+        created_at: new Date(),
+      })
+
       callInsightAgentService.analyzeCall(targetId)
-        .catch(err => console.error('[webhook] Auto-analyze failed:', err))
+        .then(() => console.log(`[webhook] Auto-analyze completed for call ${targetId}`))
+        .catch(async (err) => {
+          console.error(`[webhook] Auto-analyze failed for call ${targetId}:`, err.message)
+          try {
+            await execLogs.insertOne({
+              agent_name: 'auto_analyze_error',
+              call_id: targetId,
+              message: `Auto-analyze threw: ${err.message}`,
+              metadata: { error: err.message, stack: err.stack?.slice(0, 500) },
+              created_at: new Date(),
+            })
+          } catch { /* best effort */ }
+        })
     }
   }
 

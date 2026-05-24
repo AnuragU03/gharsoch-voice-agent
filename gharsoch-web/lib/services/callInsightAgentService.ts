@@ -61,17 +61,26 @@ export const callInsightAgentService = {
     }
 
     // 1. Update Call Doc
+    const objections = (analysis.objections || []).map((obj: any) => ({
+      ...obj,
+      logged_at: new Date(),
+      source: 'call_insight',
+    }))
+
     await db.collection('calls').updateOne(
       { _id: call._id },
       { 
         $set: { 
           analysis,
+          analyzed_at: new Date(),
           call_summary: analysis.summary || call.call_summary,
-          updated_at: new Date()
+          sentiment_label: analysis.sentiment || null,
+          objections_logged: [
+            ...(call.objections_logged || []),
+            ...objections,
+          ],
+          updated_at: new Date(),
         },
-        $push: {
-          objections_logged: { $each: (analysis.objections || []).map((obj: any) => ({ ...obj, logged_at: new Date(), source: 'call_insight' })) }
-        }
       }
     )
 

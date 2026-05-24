@@ -172,8 +172,11 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    // G3.5 Google Calendar Sync
-    const broker = await db.collection('users').findOne({ _id: new ObjectId(broker_id) })
+    // G3.5 Google Calendar Sync (broker_id may be user._id or brokerage_id)
+    let broker = await db.collection('users').findOne({ _id: new ObjectId(broker_id) })
+    if (!broker) {
+      broker = await db.collection('users').findOne({ brokerage_id: String(broker_id) })
+    }
     if (broker && broker.google_calendar_enabled !== false) {
       try {
         const brokerName = broker.name || 'Your Broker'

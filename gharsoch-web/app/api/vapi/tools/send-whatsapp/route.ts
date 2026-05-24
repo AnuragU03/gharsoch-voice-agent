@@ -33,8 +33,11 @@ export async function POST(request: NextRequest) {
     const client = await clientPromise
     const db = client.db('test')
     
-    // Fetch broker
-    const broker = await db.collection('users').findOne({ _id: new ObjectId(broker_id) })
+    // Fetch broker (broker_id may be user._id or brokerage_id)
+    let broker = await db.collection('users').findOne({ _id: new ObjectId(broker_id) })
+    if (!broker) {
+      broker = await db.collection('users').findOne({ brokerage_id: String(broker_id) })
+    }
     if (!broker) {
       return toolError(payload.toolCallId, 'Broker not found.')
     }

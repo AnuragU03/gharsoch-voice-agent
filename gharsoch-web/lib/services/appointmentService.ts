@@ -266,8 +266,12 @@ export const appointmentService = {
     console.log('[appointmentService] Calendar sync check. broker_id:', document.broker_id || 'MISSING')
     if (document.broker_id) {
       try {
-        const broker = await db.collection('users').findOne({ _id: new ObjectId(document.broker_id) })
-        console.log('[appointmentService] Broker lookup:', broker ? `found (${broker.name})` : 'NOT FOUND', 'calendar_enabled:', broker?.google_calendar_enabled)
+        // broker_id may be a user._id OR a brokerage_id — try both
+        let broker = await db.collection('users').findOne({ _id: new ObjectId(document.broker_id) })
+        if (!broker) {
+          broker = await db.collection('users').findOne({ brokerage_id: document.broker_id })
+        }
+        console.log('[appointmentService] Broker lookup:', broker ? `found (${broker.name}) via ${broker._id}` : 'NOT FOUND in _id or brokerage_id', 'calendar_enabled:', broker?.google_calendar_enabled)
         if (broker && broker.google_calendar_enabled !== false) {
           const brokerName = broker.name || 'Your Broker'
           const cal = await createCalendarEvent(document.broker_id, {

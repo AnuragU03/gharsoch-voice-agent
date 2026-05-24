@@ -36,7 +36,10 @@ function getEventBody(input: CalendarEventInput) {
 
 async function getCalendarId(broker_id: string): Promise<string> {
   const users = await getCollection('users')
-  const broker = await users.findOne({ _id: new ObjectId(broker_id) })
+  let broker = await users.findOne({ _id: new ObjectId(broker_id) })
+  if (!broker) {
+    broker = await users.findOne({ brokerage_id: broker_id })
+  }
   return broker?.google_calendar_id || 'primary'
 }
 

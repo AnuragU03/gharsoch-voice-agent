@@ -23,6 +23,43 @@ function formatTime(iso: string) {
   }).format(new Date(iso))
 }
 
+const menuItemBase: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 8,
+  width: '100%',
+  padding: '8px 12px',
+  fontSize: 13,
+  background: 'none',
+  border: 'none',
+  cursor: 'pointer',
+  textAlign: 'left' as const,
+}
+
+function MenuItem({ icon, label, color, onClick }: {
+  icon: React.ReactNode
+  label: string
+  color: string
+  onClick: () => void
+}) {
+  const [hovered, setHovered] = useState(false)
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      style={{
+        ...menuItemBase,
+        color,
+        background: hovered ? 'var(--surface-2, #f5f5f4)' : 'none',
+      }}
+    >
+      {icon} {label}
+    </button>
+  )
+}
+
 export function AppointmentRow({
   appt,
   onClick,
@@ -39,7 +76,9 @@ export function AppointmentRow({
   const time = formatTime(appt.scheduled_at)
   const status = appt.status || 'scheduled'
   const [menuOpen, setMenuOpen] = useState(false)
+  const [openUp, setOpenUp] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
+  const btnRef = useRef<HTMLButtonElement>(null)
 
   const isLocked = status === 'cancelled' || status === 'completed'
 
@@ -53,6 +92,16 @@ export function AppointmentRow({
     document.addEventListener('mousedown', handleClickOutside)
     return () => document.removeEventListener('mousedown', handleClickOutside)
   }, [menuOpen])
+
+  const toggleMenu = (e: React.MouseEvent) => {
+    e.stopPropagation()
+    if (!menuOpen && btnRef.current) {
+      const rect = btnRef.current.getBoundingClientRect()
+      const spaceBelow = window.innerHeight - rect.bottom
+      setOpenUp(spaceBelow < 180)
+    }
+    setMenuOpen(!menuOpen)
+  }
 
   return (
     <tr style={{ cursor: 'pointer' }}>
@@ -91,11 +140,9 @@ export function AppointmentRow({
       <td style={{ width: 40, textAlign: 'center', position: 'relative' }}>
         <div ref={menuRef} style={{ position: 'relative', display: 'inline-block' }}>
           <button
+            ref={btnRef}
             type="button"
-            onClick={(e) => {
-              e.stopPropagation()
-              setMenuOpen(!menuOpen)
-            }}
+            onClick={toggleMenu}
             style={{
               background: 'none',
               border: 'none',
@@ -107,7 +154,6 @@ export function AppointmentRow({
               alignItems: 'center',
               justifyContent: 'center',
             }}
-            className="hover:bg-muted/50"
             title="Actions"
           >
             <MoreVertical size={16} />
@@ -116,96 +162,45 @@ export function AppointmentRow({
           {menuOpen && (
             <div
               style={{
-                position: 'absolute',
-                right: 0,
-                top: '100%',
-                marginTop: 4,
-                background: 'var(--surface)',
-                border: '1px solid var(--hairline)',
+                position: 'fixed',
+                zIndex: 9999,
+                ...(btnRef.current ? (() => {
+                  const r = btnRef.current.getBoundingClientRect()
+                  return openUp
+                    ? { bottom: window.innerHeight - r.top + 4, right: window.innerWidth - r.right }
+                    : { top: r.bottom + 4, right: window.innerWidth - r.right }
+                })() : {}),
+                background: 'var(--surface, #fff)',
+                border: '1px solid var(--hairline, #e5e5e5)',
                 borderRadius: 8,
                 boxShadow: '0 4px 16px rgba(0,0,0,0.12)',
                 minWidth: 160,
-                zIndex: 50,
                 overflow: 'hidden',
               }}
             >
               {!isLocked && onReschedule && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    setMenuOpen(false)
-                    onReschedule()
-                  }}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    width: '100%',
-                    padding: '8px 12px',
-                    fontSize: 13,
-                    color: 'var(--ink)',
-                    background: 'none',
-                    border: 'none',
-                    cursor: 'pointer',
-                    textAlign: 'left',
-                  }}
-                  className="hover:bg-muted/50"
-                >
-                  <CalendarClock size={14} /> Reschedule
-                </button>
+                <MenuItem
+                  icon={<CalendarClock size={14} />}
+                  label="Reschedule"
+                  color="var(--ink, #1a1a1a)"
+                  onClick={() => { setMenuOpen(false); onReschedule() }}
+                />
               )}
               {!isLocked && onCancel && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    setMenuOpen(false)
-                    onCancel()
-                  }}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    width: '100%',
-                    padding: '8px 12px',
-                    fontSize: 13,
-                    color: '#d97706',
-                    background: 'none',
-                    border: 'none',
-                    cursor: 'pointer',
-                    textAlign: 'left',
-                  }}
-                  className="hover:bg-muted/50"
-                >
-                  <X size={14} /> Cancel
-                </button>
+                <MenuItem
+                  icon={<X size={14} />}
+                  label="Cancel"
+                  color="#d97706"
+                  onClick={() => { setMenuOpen(false); onCancel() }}
+                />
               )}
               {onDelete && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    setMenuOpen(false)
-                    onDelete()
-                  }}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    width: '100%',
-                    padding: '8px 12px',
-                    fontSize: 13,
-                    color: '#dc2626',
-                    background: 'none',
-                    border: 'none',
-                    cursor: 'pointer',
-                    textAlign: 'left',
-                  }}
-                  className="hover:bg-muted/50"
-                >
-                  <Trash2 size={14} /> Delete
-                </button>
+                <MenuItem
+                  icon={<Trash2 size={14} />}
+                  label="Delete"
+                  color="#dc2626"
+                  onClick={() => { setMenuOpen(false); onDelete() }}
+                />
               )}
             </div>
           )}

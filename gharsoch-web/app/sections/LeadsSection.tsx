@@ -309,7 +309,7 @@ export default function LeadsSection() {
                 <td className="px-4 py-3">
                   <Checkbox checked={selectedIds.has(l._id)} onCheckedChange={() => toggleSelect(l._id)} aria-label={`Select ${l.name}`} />
                 </td>
-                <td className="px-4 py-3"><Link href={`/admin/leads/${l._id}`} className="font-medium text-primary hover:underline">{l.name}</Link><div className="text-xs text-muted-foreground">{l.email}</div></td>
+                <td className="px-4 py-3"><Link href={`/leads/${l._id}`} className="font-medium text-primary hover:underline">{l.name}</Link><div className="text-xs text-muted-foreground">{l.email}</div></td>
                 <td className="px-4 py-3 text-muted-foreground">{l.phone}</td>
                 <td className="px-4 py-3"><Badge variant="outline" style={{ borderColor: STATUS_COLORS[l.status], color: STATUS_COLORS[l.status] }}>{l.status}</Badge></td>
                 <td className="px-4 py-3"><span className="text-xs font-medium flex items-center gap-1" style={{ color: INTEREST_COLORS[l.interest_level] || '#6b7280' }}><span className="w-1.5 h-1.5 rounded-full" style={{ background: INTEREST_COLORS[l.interest_level] || '#6b7280' }} />{l.interest_level}</span></td>

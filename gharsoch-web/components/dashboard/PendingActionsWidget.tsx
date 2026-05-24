@@ -48,7 +48,7 @@ export function PendingActionsWidget() {
           <div className="py-8 text-center text-sm text-muted-foreground">Loading...</div>
         ) : actions.length > 0 ? (
           actions.map((action) => (
-            <Link key={action._id} href={`/admin/leads/${action.lead_id}?tab=actions`} className="dash-compact-row">
+            <Link key={action._id} href={`/leads/${action.lead_id}?tab=actions`} className="dash-compact-row">
               <span className="dash-mini-time shrink-0">
                 {action.priority === 'high' ? (
                   <span className="text-destructive font-bold">!</span>

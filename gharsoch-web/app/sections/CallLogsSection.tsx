@@ -27,7 +27,7 @@ export function CallLogsSection({ calls, strip }: { calls: SerializedCall[]; str
   const filtered = calls.filter(c => matchesFilter(c, filter))
 
   const handleRowClick = async (id: string) => {
-    router.push(`/admin/calls/${id}`)
+    router.push(`/calls/${id}`)
   }
 
   const stripCells = [

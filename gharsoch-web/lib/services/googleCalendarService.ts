@@ -27,7 +27,7 @@ function getEventBody(input: CalendarEventInput) {
 
   return {
     summary: `${input.lead_name} — ${input.property_title || 'Site Visit'}`,
-    description: `Lead: ${input.lead_name}\nPhone: ${input.lead_phone}\nProperty: ${input.property_title} @ ${input.property_location}\nBroker: ${input.broker_name}\nNotes: ${input.notes || ''}\n\nGharSoch lead: https://gharsoch.tech/admin/leads/${input.lead_id}`,
+    description: `Lead: ${input.lead_name}\nPhone: ${input.lead_phone}\nProperty: ${input.property_title} @ ${input.property_location}\nBroker: ${input.broker_name}\nNotes: ${input.notes || ''}\n\nGharSoch lead: https://gharsoch.tech/leads/${input.lead_id}`,
     start: { dateTime: start.toISOString(), timeZone: 'Asia/Kolkata' },
     end: { dateTime: end.toISOString(), timeZone: 'Asia/Kolkata' },
     reminders: { useDefault: false, overrides: [{ method: 'popup', minutes: 60 }] }

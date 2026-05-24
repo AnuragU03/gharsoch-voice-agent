@@ -30,7 +30,7 @@ export function LeadDetailsSheet({ lead, open, onOpenChange }: LeadDetailsSheetP
             <div>
               <div className="flex items-center gap-2">
                 <SheetTitle className="text-2xl">{lead.name || 'Unnamed'}</SheetTitle>
-                <Link href={`/admin/leads/${lead._id}`} className="text-muted-foreground hover:text-primary" title="Open full profile">
+                <Link href={`/leads/${lead._id}`} className="text-muted-foreground hover:text-primary" title="Open full profile">
                   <ExternalLink className="h-4 w-4" />
                 </Link>
               </div>
@@ -39,7 +39,7 @@ export function LeadDetailsSheet({ lead, open, onOpenChange }: LeadDetailsSheetP
             <div className="flex flex-col items-end gap-3">
               <Badge variant="outline" className="uppercase bg-background shadow-sm px-3 py-1">{lead.status?.replace('_', ' ')}</Badge>
               <Button asChild size="sm" variant="default" className="h-8 text-xs px-4 shadow-sm">
-                <Link href={`/admin/leads/${lead._id}`}>Open full page →</Link>
+                <Link href={`/leads/${lead._id}`}>Open full page →</Link>
               </Button>
             </div>
           </div>

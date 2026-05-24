@@ -94,7 +94,7 @@ export function CustomerDetailClient({
   }
 
   const handleTabChange = (val: string) => {
-    router.replace(`/admin/leads/${lead._id}?tab=${val}`, { scroll: false })
+    router.replace(`/leads/${lead._id}?tab=${val}`, { scroll: false })
   }
 
   const handleLeadUpdate = async (patch: Partial<SerializedLead>) => {
@@ -127,7 +127,7 @@ export function CustomerDetailClient({
   return (
     <div className="flex flex-col h-full space-y-4 max-w-5xl mx-auto w-full pb-10">
       <div className="flex items-center space-x-2 text-sm text-muted-foreground mb-2">
-        <Link href="/admin/leads" className="hover:text-foreground flex items-center">
+        <Link href="/leads" className="hover:text-foreground flex items-center">
           <ArrowLeft className="w-4 h-4 mr-1" />
           Back to leads
         </Link>

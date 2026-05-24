@@ -52,7 +52,7 @@ export function LeadsWorkspace({ allLeads, initialColumns, stats }: Props) {
       if (newFilters.sources.length) params.set('sources', newFilters.sources.join(','))
       if (newFilters.dnd !== 'all') params.set('dnd', newFilters.dnd)
       const qs = params.toString()
-      router.replace(qs ? `/admin/leads?${qs}` : '/admin/leads', { scroll: false })
+      router.replace(qs ? `/leads?${qs}` : '/leads', { scroll: false })
     },
     [router]
   )

@@ -211,7 +211,11 @@ export const callService = {
     limit?: number
   } = {}): Promise<SerializedCall[]> {
     const collection = await getCollection()
-    const calls = (await collection.find({}).toArray()).sort(byRecentTimestamp)
+    const filter: any = {
+      is_deleted: { $ne: true },
+      superseded: { $ne: true },
+    }
+    const calls = (await collection.find(filter).sort({ created_at: -1 }).limit(200).toArray()).sort(byRecentTimestamp)
 
     const filtered = calls.filter((call: any) => {
       if (options.direction && call.direction !== options.direction) return false
@@ -339,7 +343,11 @@ export const callService = {
   },
 
   async getStripData(): Promise<CallStripData> {
-    const calls = (await (await getCollection()).find({}).toArray()).sort(byRecentTimestamp)
+    const filter: any = {
+      is_deleted: { $ne: true },
+      superseded: { $ne: true },
+    }
+    const calls = (await (await getCollection()).find(filter).sort({ created_at: -1 }).limit(500).toArray()).sort(byRecentTimestamp)
     const today = new Date().toDateString()
     const todaysCalls = calls.filter((call: any) => new Date(call.created_at).toDateString() === today)
     const connected = todaysCalls.filter(isConnected).length

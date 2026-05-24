@@ -38,9 +38,6 @@ export function LeadDetailsSheet({ lead, open, onOpenChange }: LeadDetailsSheetP
             </div>
             <div className="flex flex-col items-end gap-3">
               <Badge variant="outline" className="uppercase bg-background shadow-sm px-3 py-1">{lead.status?.replace('_', ' ')}</Badge>
-              <Button asChild size="sm" variant="default" className="h-8 text-xs px-4 shadow-sm">
-                <Link href={`/leads/${lead._id}`}>Open full page →</Link>
-              </Button>
             </div>
           </div>
         </SheetHeader>

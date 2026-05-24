@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic'
 
 export default async function CallReviewPage({ params }: { params: { id: string } }) {
   try {
-    const call = await callService.getCallDetails(params.id)
+    const call = await callService.get(params.id)
     
     if (!call) {
       return notFound()

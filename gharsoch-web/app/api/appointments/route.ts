@@ -97,7 +97,14 @@ export async function PUT(request: NextRequest) {
     }
 
     const appointments = await getCollection('appointments')
-    if (updates.scheduled_at) updates.scheduled_at = new Date(updates.scheduled_at)
+    if (updates.scheduled_at) {
+      // Fix timezone: same logic as POST — append IST offset if no timezone indicator present
+      let scheduledAt = updates.scheduled_at
+      if (typeof scheduledAt === 'string' && !scheduledAt.match(/[Z+\-]\d/i) && !scheduledAt.endsWith('Z')) {
+        scheduledAt = scheduledAt + '+05:30'
+      }
+      updates.scheduled_at = new Date(scheduledAt)
+    }
 
     const result = await appointments.updateOne(
       { _id: new ObjectId(_id) },

@@ -8,6 +8,7 @@ import { StatStrip } from '@/components/StatStrip'
 import { SystemMap } from '@/components/SystemMap'
 import { LiveActivityFeed } from '@/components/LiveActivityFeed'
 import { CostsTab } from '@/components/CostsTab'
+import { ReengagerPanel } from '@/components/dashboard/ReengagerPanel'
 import { getAgentVisual } from '@/lib/ui/agentVisuals'
 import type {
   AgentDashboardRun,
@@ -57,11 +58,11 @@ const AGENTS: AgentConfig[] = [
   },
   {
     id: 'dead_lead_reengager',
-    name: 'The Dead Lead Re-engager',
-    purpose: 'Finds cold or forgotten demand that still has signal and reopens the thread with a lighter touch.',
-    triggerLabel: 'Cron · 10:00 IST',
+    name: 'The Re-engager',
+    purpose: 'Reaches out to leads with prior engagement history who went cold. Personalized opening based on visit type.',
+    triggerLabel: 'Cron · 11:00 IST / on-create',
     icon: getAgentVisual('dead_lead_reengager').icon,
-    iconVariant: 'violet',
+    iconVariant: 'amber',
     callsLabel: 'Re-engage',
   },
   {
@@ -231,6 +232,9 @@ export function AIOperationsSection({
                   />
                 )
               })}
+            </div>
+            <div style={{ marginTop: 20 }}>
+              <ReengagerPanel />
             </div>
           </>
         ) : null}

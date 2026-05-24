@@ -8,6 +8,7 @@ import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { Pill } from '@/components/Pill'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { EditAppointmentDialog } from '@/components/appointments/EditAppointmentDialog'
+import { CalendarDays, Plus } from 'lucide-react'
 import type { SerializedAppointment, AppointmentDetail, AppointmentStripData } from '@/lib/services/appointmentService'
 
 type SelectableLead = { _id: string; name: string; phone: string }
@@ -99,54 +100,8 @@ function CalendarEvent({
   )
 }
 
-function AppointmentDetailDrawer({ detail, open, onClose, onRefresh }: { detail: AppointmentDetail | null; open: boolean; onClose: () => void; onRefresh: () => void }) {
-  const [showEdit, setShowEdit] = useState(false)
-  const [showCancel, setShowCancel] = useState(false)
-  const [showDelete, setShowDelete] = useState(false)
-  const [pending, setPending] = useState(false)
-
-  const isCancelled = detail?.status === 'cancelled'
-  const isCompleted = detail?.status === 'completed'
-  const isLocked = isCancelled || isCompleted
-
-  const handleCancel = async () => {
-    if (!detail) return
-    setPending(true)
-    try {
-      const res = await fetch('/api/appointments', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ _id: detail._id, status: 'cancelled' }),
-      })
-      const data = await res.json()
-      if (data.success) {
-        onClose()
-        onRefresh()
-      }
-    } catch { /* ignore */ } finally {
-      setPending(false)
-      setShowCancel(false)
-    }
-  }
-
-  const handleDelete = async () => {
-    if (!detail) return
-    setPending(true)
-    try {
-      const res = await fetch(`/api/appointments?id=${detail._id}`, { method: 'DELETE' })
-      const data = await res.json()
-      if (data.success) {
-        onClose()
-        onRefresh()
-      }
-    } catch { /* ignore */ } finally {
-      setPending(false)
-      setShowDelete(false)
-    }
-  }
-
+function AppointmentDetailDrawer({ detail, open, onClose }: { detail: AppointmentDetail | null; open: boolean; onClose: () => void }) {
   return (
-    <>
     <Sheet open={open} onOpenChange={onClose}>
       <SheetContent side="right" className="w-[540px] max-w-[92vw] overflow-y-auto border-hairline bg-surface p-0 shadow-elev-2">
         <div className="drawer-head">
@@ -200,73 +155,10 @@ function AppointmentDetailDrawer({ detail, open, onClose, onRefresh }: { detail:
                 </div>
               )) : <div style={{ fontSize: 13, color: 'var(--ink-3)' }}>No related agent runs found.</div>}
             </div>
-
-            {/* Action buttons */}
-            {!isLocked && (
-              <div className="drawer-section" style={{ borderTop: '1px solid var(--hairline)', paddingTop: 16 }}>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <button type="button" className="btn ghost sm" onClick={() => setShowEdit(true)}>
-                    ✏️ Reschedule
-                  </button>
-                  <button type="button" className="btn ghost sm" style={{ color: 'var(--amber-600, #d97706)' }} onClick={() => setShowCancel(true)}>
-                    ✕ Cancel
-                  </button>
-                  <button type="button" className="btn ghost sm" style={{ color: 'var(--red, #dc2626)', marginLeft: 'auto' }} onClick={() => setShowDelete(true)}>
-                    🗑 Delete
-                  </button>
-                </div>
-              </div>
-            )}
-            {isLocked && (
-              <div className="drawer-section" style={{ borderTop: '1px solid var(--hairline)', paddingTop: 16 }}>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <button type="button" className="btn ghost sm" style={{ color: 'var(--red, #dc2626)', marginLeft: 'auto' }} onClick={() => setShowDelete(true)}>
-                    🗑 Delete
-                  </button>
-                </div>
-              </div>
-            )}
           </div>
         )}
       </SheetContent>
     </Sheet>
-
-    {/* Reschedule dialog */}
-    {detail && showEdit && (
-      <EditAppointmentDialog
-        open={showEdit}
-        appointment={detail}
-        onCancel={() => setShowEdit(false)}
-        onSaved={() => {
-          setShowEdit(false)
-          onClose()
-          onRefresh()
-        }}
-      />
-    )}
-
-    {/* Cancel confirmation */}
-    <ConfirmDialog
-      open={showCancel}
-      onOpenChange={setShowCancel}
-      title="Cancel appointment?"
-      description={`This will cancel the appointment for ${detail?.lead_name || 'this lead'} and remove it from Google Calendar.`}
-      confirmLabel={pending ? 'Cancelling…' : 'Cancel appointment'}
-      isPending={pending}
-      onConfirm={handleCancel}
-    />
-
-    {/* Delete confirmation */}
-    <ConfirmDialog
-      open={showDelete}
-      onOpenChange={setShowDelete}
-      title="Delete appointment?"
-      description="This will permanently delete the appointment. This action cannot be undone."
-      confirmLabel={pending ? 'Deleting…' : 'Delete'}
-      isPending={pending}
-      onConfirm={handleDelete}
-    />
-    </>
   )
 }
 
@@ -364,6 +256,13 @@ export function AppointmentsSection({
   const [modalOpen, setModalOpen] = useState(false)
   const [view, setView] = useState<'list' | 'calendar'>('list')
 
+  // Action state — lifted from drawer to support row-level kebab menu
+  const [actionAppt, setActionAppt] = useState<SerializedAppointment | null>(null)
+  const [showEdit, setShowEdit] = useState(false)
+  const [showCancel, setShowCancel] = useState(false)
+  const [showDelete, setShowDelete] = useState(false)
+  const [actionPending, setActionPending] = useState(false)
+
   const handleRowClick = async (id: string) => {
     setDrawerDetail(null)
     setDrawerOpen(true)
@@ -375,6 +274,45 @@ export function AppointmentsSection({
       }
     } catch { /* ignore */ }
   }
+
+  const handleCancelAppt = async () => {
+    if (!actionAppt) return
+    setActionPending(true)
+    try {
+      const res = await fetch('/api/appointments', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ _id: actionAppt._id, status: 'cancelled' }),
+      })
+      const data = await res.json()
+      if (data.success) window.location.reload()
+    } catch { /* ignore */ } finally {
+      setActionPending(false)
+      setShowCancel(false)
+    }
+  }
+
+  const handleDeleteAppt = async () => {
+    if (!actionAppt) return
+    setActionPending(true)
+    try {
+      const res = await fetch(`/api/appointments?id=${actionAppt._id}`, { method: 'DELETE' })
+      const data = await res.json()
+      if (data.success) window.location.reload()
+    } catch { /* ignore */ } finally {
+      setActionPending(false)
+      setShowDelete(false)
+    }
+  }
+
+  const allAppts = [...todayAppts, ...upcomingAppts]
+  const findAppt = (id: string) => allAppts.find(a => a._id === id) || null
+
+  const rowActions = (appt: SerializedAppointment) => ({
+    onReschedule: () => { setActionAppt(appt); setShowEdit(true) },
+    onCancel: () => { setActionAppt(appt); setShowCancel(true) },
+    onDelete: () => { setActionAppt(appt); setShowDelete(true) },
+  })
 
   const stripCells = [
     { label: 'Total', value: String(strip.total) },
@@ -405,10 +343,10 @@ export function AppointmentsSection({
               title="Calendar view"
               onClick={() => setView((current) => current === 'calendar' ? 'list' : 'calendar')}
             >
-              📅 {view === 'calendar' ? 'List view' : 'Calendar view'}
+              <CalendarDays size={13} strokeWidth={1.8} /> {view === 'calendar' ? 'List view' : 'Calendar view'}
             </button>
             <button type="button" className="btn primary" onClick={() => setModalOpen(true)}>
-              🗓️ Manual booking
+              <Plus size={13} strokeWidth={1.8} /> Manual booking
             </button>
           </div>
         </div>
@@ -470,8 +408,8 @@ export function AppointmentsSection({
           <div className="panel-body p-0">
             {todayAppts.length > 0 ? (
               <table className="table">
-                <thead><tr><th style={{ width: 80 }}>Time</th><th>Lead</th><th>Property</th><th>Notes</th><th style={{ textAlign: 'right' }}>Status</th></tr></thead>
-                <tbody>{todayAppts.map(a => <AppointmentRow key={a._id} appt={a} onClick={() => handleRowClick(a._id)} />)}</tbody>
+                <thead><tr><th style={{ width: 80 }}>Time</th><th>Lead</th><th>Property</th><th>Notes</th><th style={{ textAlign: 'right' }}>Status</th><th style={{ width: 40 }}></th></tr></thead>
+                <tbody>{todayAppts.map(a => <AppointmentRow key={a._id} appt={a} onClick={() => handleRowClick(a._id)} {...rowActions(a)} />)}</tbody>
               </table>
             ) : (
               <div style={{ padding: '32px 18px', textAlign: 'center', color: 'var(--ink-3)', fontSize: 13 }}>No appointments scheduled for today.</div>
@@ -494,7 +432,7 @@ export function AppointmentsSection({
                     {dateLabel(dateKey)} · {appts.length}
                   </div>
                   <table className="table">
-                    <tbody>{appts.map(a => <AppointmentRow key={a._id} appt={a} onClick={() => handleRowClick(a._id)} />)}</tbody>
+                    <tbody>{appts.map(a => <AppointmentRow key={a._id} appt={a} onClick={() => handleRowClick(a._id)} {...rowActions(a)} />)}</tbody>
                   </table>
                 </div>
               ))
@@ -507,8 +445,40 @@ export function AppointmentsSection({
         ) : null}
       </section>
 
-      <AppointmentDetailDrawer detail={drawerDetail} open={drawerOpen} onClose={() => setDrawerOpen(false)} onRefresh={() => window.location.reload()} />
+      <AppointmentDetailDrawer detail={drawerDetail} open={drawerOpen} onClose={() => setDrawerOpen(false)} />
       <NewBookingModal open={modalOpen} onClose={() => setModalOpen(false)} leads={leads} properties={properties} />
+
+      {/* Reschedule dialog */}
+      {actionAppt && showEdit && (
+        <EditAppointmentDialog
+          open={showEdit}
+          appointment={actionAppt as any}
+          onCancel={() => setShowEdit(false)}
+          onSaved={() => { setShowEdit(false); window.location.reload() }}
+        />
+      )}
+
+      {/* Cancel confirmation */}
+      <ConfirmDialog
+        open={showCancel}
+        onOpenChange={setShowCancel}
+        title="Cancel appointment?"
+        description={`This will cancel the appointment for ${actionAppt?.lead_name || 'this lead'} and remove it from Google Calendar.`}
+        confirmLabel={actionPending ? 'Cancelling…' : 'Cancel appointment'}
+        isPending={actionPending}
+        onConfirm={handleCancelAppt}
+      />
+
+      {/* Delete confirmation */}
+      <ConfirmDialog
+        open={showDelete}
+        onOpenChange={setShowDelete}
+        title="Delete appointment?"
+        description="This will permanently delete the appointment. This action cannot be undone."
+        confirmLabel={actionPending ? 'Deleting…' : 'Delete'}
+        isPending={actionPending}
+        onConfirm={handleDeleteAppt}
+      />
     </>
   )
 }

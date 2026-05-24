@@ -1,9 +1,10 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import { Pill } from '@/components/Pill'
 import type { PillVariant } from '@/components/Pill'
-import type { SerializedAppointment, AppointmentStripData } from '@/lib/services/appointmentService'
+import { MoreVertical, CalendarClock, X, Trash2 } from 'lucide-react'
+import type { SerializedAppointment } from '@/lib/services/appointmentService'
 
 function statusVariant(status: string): PillVariant {
   if (status === 'confirmed') return 'success'
@@ -22,37 +23,40 @@ function formatTime(iso: string) {
   }).format(new Date(iso))
 }
 
-function formatDateLabel(iso: string) {
-  const d = new Date(iso)
-  const today = new Date()
-  const tomorrow = new Date(today)
-  tomorrow.setDate(today.getDate() + 1)
-
-  const fmt = (date: Date) =>
-    new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(date)
-
-  if (fmt(d) === fmt(today)) return 'Today'
-  if (fmt(d) === fmt(tomorrow)) return 'Tomorrow'
-  return new Intl.DateTimeFormat('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' }).format(d)
-}
-
-function getDateKey(iso: string) {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso))
-}
-
 export function AppointmentRow({
   appt,
   onClick,
+  onReschedule,
+  onCancel,
+  onDelete,
 }: {
   appt: SerializedAppointment
   onClick: () => void
+  onReschedule?: () => void
+  onCancel?: () => void
+  onDelete?: () => void
 }) {
   const time = formatTime(appt.scheduled_at)
   const status = appt.status || 'scheduled'
+  const [menuOpen, setMenuOpen] = useState(false)
+  const menuRef = useRef<HTMLDivElement>(null)
+
+  const isLocked = status === 'cancelled' || status === 'completed'
+
+  useEffect(() => {
+    if (!menuOpen) return
+    const handleClickOutside = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside)
+    return () => document.removeEventListener('mousedown', handleClickOutside)
+  }, [menuOpen])
 
   return (
-    <tr onClick={onClick} style={{ cursor: 'pointer' }}>
-      <td>
+    <tr style={{ cursor: 'pointer' }}>
+      <td onClick={onClick}>
         <div
           style={{
             width: 60,
@@ -70,19 +74,142 @@ export function AppointmentRow({
           <div style={{ fontSize: 10, color: 'var(--ink-3)' }}>{time.split(' ')[1] || time.split(':')[1]?.substring(0, 2)}</div>
         </div>
       </td>
-      <td>
+      <td onClick={onClick}>
         <div className="name">{appt.lead_name || '—'}</div>
         <div className="meta">{appt.lead_phone || ''}</div>
       </td>
-      <td>
+      <td onClick={onClick}>
         <div style={{ fontSize: 13 }}>{appt.property_title || '—'}</div>
         <div className="meta">{appt.property_location || ''}</div>
       </td>
-      <td>
+      <td onClick={onClick}>
         <div className="meta">{appt.notes?.substring(0, 60) || '—'}</div>
       </td>
-      <td style={{ textAlign: 'right' }}>
+      <td style={{ textAlign: 'right' }} onClick={onClick}>
         <Pill variant={statusVariant(status)}>{status.replace('_', ' ')}</Pill>
+      </td>
+      <td style={{ width: 40, textAlign: 'center', position: 'relative' }}>
+        <div ref={menuRef} style={{ position: 'relative', display: 'inline-block' }}>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation()
+              setMenuOpen(!menuOpen)
+            }}
+            style={{
+              background: 'none',
+              border: 'none',
+              cursor: 'pointer',
+              padding: 4,
+              borderRadius: 6,
+              color: 'var(--ink-3)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+            className="hover:bg-muted/50"
+            title="Actions"
+          >
+            <MoreVertical size={16} />
+          </button>
+
+          {menuOpen && (
+            <div
+              style={{
+                position: 'absolute',
+                right: 0,
+                top: '100%',
+                marginTop: 4,
+                background: 'var(--surface)',
+                border: '1px solid var(--hairline)',
+                borderRadius: 8,
+                boxShadow: '0 4px 16px rgba(0,0,0,0.12)',
+                minWidth: 160,
+                zIndex: 50,
+                overflow: 'hidden',
+              }}
+            >
+              {!isLocked && onReschedule && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setMenuOpen(false)
+                    onReschedule()
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    width: '100%',
+                    padding: '8px 12px',
+                    fontSize: 13,
+                    color: 'var(--ink)',
+                    background: 'none',
+                    border: 'none',
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                  }}
+                  className="hover:bg-muted/50"
+                >
+                  <CalendarClock size={14} /> Reschedule
+                </button>
+              )}
+              {!isLocked && onCancel && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setMenuOpen(false)
+                    onCancel()
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    width: '100%',
+                    padding: '8px 12px',
+                    fontSize: 13,
+                    color: '#d97706',
+                    background: 'none',
+                    border: 'none',
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                  }}
+                  className="hover:bg-muted/50"
+                >
+                  <X size={14} /> Cancel
+                </button>
+              )}
+              {onDelete && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setMenuOpen(false)
+                    onDelete()
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    width: '100%',
+                    padding: '8px 12px',
+                    fontSize: 13,
+                    color: '#dc2626',
+                    background: 'none',
+                    border: 'none',
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                  }}
+                  className="hover:bg-muted/50"
+                >
+                  <Trash2 size={14} /> Delete
+                </button>
+              )}
+            </div>
+          )}
+        </div>
       </td>
     </tr>
   )

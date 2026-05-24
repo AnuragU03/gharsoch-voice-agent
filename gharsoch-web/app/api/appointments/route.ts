@@ -188,12 +188,24 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ success: true, deletedCount: result.deletedCount })
     }
 
-    // Single delete
-    const result = await appointments.deleteOne({ _id: new ObjectId(id) })
-    if (result.deletedCount === 0) {
+    // Single delete — clean up calendar first
+    const existing = await appointments.findOne({ _id: new ObjectId(id) })
+    if (!existing) {
       return NextResponse.json({ success: false, error: 'Appointment not found' }, { status: 404 })
     }
 
+    // Delete calendar event if one exists
+    if (existing.broker_id && existing.calendar_event_id) {
+      try {
+        const { deleteCalendarEvent } = await import('@/lib/services/googleCalendarService')
+        await deleteCalendarEvent(existing.broker_id, existing.calendar_event_id)
+        console.log('[appointments DELETE] Calendar event deleted:', existing.calendar_event_id)
+      } catch (err: any) {
+        console.error('[appointments DELETE] Calendar cleanup failed (non-fatal):', err.message)
+      }
+    }
+
+    await appointments.deleteOne({ _id: new ObjectId(id) })
     return NextResponse.json({ success: true })
   } catch (error) {
     const authResponse = authErrorResponse(error)

@@ -173,13 +173,21 @@ export const leadService = {
 
   async getById(leadId: string): Promise<SerializedLead | null> {
     const collection = await getCollection()
-    let _id: ObjectId
+    let lead: any = null
+
+    // Try ObjectId lookup first (standard documents)
     try {
-      _id = new ObjectId(leadId)
+      const _id = new ObjectId(leadId)
+      lead = await collection.findOne({ _id, is_deleted: { $ne: true } })
     } catch (e) {
-      return null
+      // Not a valid ObjectId hex string — skip
     }
-    const lead = await collection.findOne({ _id, is_deleted: { $ne: true } })
+
+    // Fallback: try string _id lookup (seed data compatibility)
+    if (!lead) {
+      lead = await collection.findOne({ _id: leadId as any, is_deleted: { $ne: true } })
+    }
+
     return lead ? serializeLead(lead) : null
   },
 

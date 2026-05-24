@@ -236,6 +236,28 @@ export async function handleEndOfCallReport(payload: any, ctx: AgentRunContext) 
     }
   }
 
+  // G7: if this was a re-engage call, record the attempt in lead history
+  const callType = existingCall?.call_type || ''
+  const callPurpose = existingCall?.metadata?.call_purpose
+    || existingCall?.assistantOverrides?.variableValues?.call_purpose
+    || ''
+  if ((callType === 'reengage' || callPurpose === 'reengage') && existingCall?.lead_id) {
+    try {
+      const { recordReengageAttempt } = await import('@/lib/services/reengagerService')
+      await recordReengageAttempt({
+        lead_id: String(existingCall.lead_id),
+        call_id: existingCall._id?.toString?.() || callId,
+        outcome: existingCall.call_outcome || existingCall.disposition || 'completed',
+        visit_type_at_attempt: existingCall.metadata?.visit_type
+          || existingCall.assistantOverrides?.variableValues?.visit_type
+          || 'unknown',
+      })
+      console.log(`[webhook] Recorded re-engage attempt for lead ${existingCall.lead_id}`)
+    } catch (err: any) {
+      console.error('[webhook] Failed to record re-engage attempt:', err.message)
+    }
+  }
+
   return {
     success: true,
     message: 'Call report processed',

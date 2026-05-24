@@ -3,15 +3,17 @@ import { runAgent } from '@/lib/runAgent'
 import { leadHasRecentOutboundCall } from '@/lib/services/callService'
 import { ObjectId } from 'mongodb'
 import { tryAcquireLeadLock } from '@/lib/services/leadLockService'
+import { checkAndFireReengage } from '@/lib/services/reengagerService'
 
 export const dynamic = 'force-dynamic'
 
 /**
  * POST /api/cron/re-engage
- * The Dead Lead Re-engager — daily 10:00 IST
- * Finds leads with status 'cold' or 'not_interested' not contacted in 60+ days,
- * uses GPT-4o to build a personalised re-engagement context from the last call
- * transcript, then triggers a Vapi outbound call.
+ * The Re-engager — daily 11:00 IST
+ *
+ * Dual-path:
+ *  A) Leads WITH structured visit data (G7) → checkAndFireReengage (uses REENGAGE assistant)
+ *  B) Legacy cold leads WITHOUT visit data → GPT-4o transcript analysis → triggerCampaignCall (OUTBOUND assistant)
  */
 export async function POST(request: NextRequest) {
   // ── Auth ────────────────────────────────────────────────────────────────
@@ -23,91 +25,104 @@ export async function POST(request: NextRequest) {
   try {
     const { runId, output } = await runAgent({
       agentId: 'dead_lead_reengager',
-      agentName: 'The Dead Lead Re-engager',
+      agentName: 'The Re-engager',
       trigger: 'cron',
       input: {
         cron_job: 're-engage',
         trigger_time: new Date().toISOString(),
       },
-      metadata: { cron_type: 'scheduled', frequency: 'daily_10_IST' },
+      metadata: { cron_type: 'scheduled', frequency: 'daily_11_IST' },
 
       handler: async (ctx) => {
         const now = new Date()
         const sixtyDaysAgo = new Date(now.getTime() - 60 * 24 * 60 * 60 * 1000)
+        const REENGAGE_INTERVAL_DAYS = parseInt(process.env.REENGAGE_INTERVAL_DAYS || '60', 10)
+        const intervalAgo = new Date(now.getTime() - REENGAGE_INTERVAL_DAYS * 24 * 60 * 60 * 1000)
 
-        // ── Step 1: evaluation ─────────────────────────────────────────────
         await ctx.think('evaluation',
-          `Scanning for leads with status 'cold' or 'not_interested' whose last contact was on or before ${sixtyDaysAgo.toISOString()}. Limit 50 per run to stay within Vapi rate limits.`,
-          { confidence: 1.0, metadata: { cutoff_date: sixtyDaysAgo.toISOString() } }
+          `Scanning for re-engagement candidates. Path A: warm/cold leads with visit data and no re-engage in ${REENGAGE_INTERVAL_DAYS} days. Path B: cold/not_interested leads dormant 60+ days (legacy).`,
+          { confidence: 1.0, metadata: { cutoff_date: sixtyDaysAgo.toISOString(), interval_days: REENGAGE_INTERVAL_DAYS } }
         )
 
-        // Query uses last_contacted_at per spec; falls back to updated_at via
-        // the $or so leads with neither field don't escape the net.
-        const deadLeads = await ctx.db.findMany('leads', {
+        // ── Path A: G7 leads with structured visit data ────────────────────
+        const g7Candidates = await ctx.db.findMany('leads', {
+          dnd_status: { $ne: true },
+          is_deleted: { $ne: true },
+          status: { $in: ['warm', 'cold'] },
+          last_visit_property_id: { $exists: true, $ne: null },
+          last_visit_date: { $exists: true, $ne: null },
+          last_visit_type: { $exists: true, $ne: null },
+          $or: [
+            { last_reengage_attempted_at: null },
+            { last_reengage_attempted_at: { $exists: false } },
+            { last_reengage_attempted_at: { $lt: intervalAgo } },
+          ],
+        })
+        const g7Batch = (g7Candidates as any[]).slice(0, 30)
+
+        // ── Path B: Legacy cold leads without visit data ──────────────────
+        const legacyCandidates = await ctx.db.findMany('leads', {
           dnd_status: { $ne: true },
           is_deleted: { $ne: true },
           status: { $in: ['cold', 'not_interested'] },
           $or: [
-            { last_contacted_at: { $lte: sixtyDaysAgo } },
-            { last_contacted_at: { $exists: false }, updated_at: { $lte: sixtyDaysAgo } },
+            { last_visit_property_id: { $exists: false } },
+            { last_visit_property_id: null },
+          ],
+          $and: [
+            { $or: [
+              { last_contacted_at: { $lte: sixtyDaysAgo } },
+              { last_contacted_at: { $exists: false }, updated_at: { $lte: sixtyDaysAgo } },
+            ]}
           ],
         })
+        const legacyBatch = (legacyCandidates as any[]).slice(0, 20)
 
-        // Slice in handler since ctx.db.findMany doesn't expose .limit()
-        const batch = (deadLeads as any[]).slice(0, 50)
-
-        // ── Step 2: decision ───────────────────────────────────────────────
         await ctx.think('decision',
-          batch.length === 0
-            ? 'No leads qualify for re-engagement today. Exiting cleanly.'
-            : `Found ${batch.length} cold/not-interested lead(s) dormant for 60+ days. Will fetch last transcript for each and build GPT-4o re-engagement context before dialling.`,
-          { confidence: 1.0, metadata: { leads_found: batch.length } }
+          `Found ${g7Batch.length} G7 visit-data leads + ${legacyBatch.length} legacy cold leads. Processing G7 path first.`,
+          { confidence: 1.0, metadata: { g7_count: g7Batch.length, legacy_count: legacyBatch.length } }
         )
-
-        if (batch.length === 0) {
-          return {
-            triggered_calls: 0,
-            total_scanned: 0,
-            summary: 'No dead leads eligible for re-engagement today.',
-          }
-        }
 
         let triggeredCount = 0
         const lead_details: Array<Record<string, any>> = []
 
-        for (const lead of batch) {
+        // ── Process G7 leads via reengagerService ─────────────────────────
+        for (const lead of g7Batch) {
+          try {
+            const result = await checkAndFireReengage(String(lead._id))
+            if (result.ok) {
+              triggeredCount++
+              lead_details.push({ lead_id: String(lead._id), lead_name: lead.name, status: 'triggered', path: 'g7', call_id: result.call_id })
+              await new Promise((r) => setTimeout(r, 30000)) // 30-sec stagger
+            } else {
+              lead_details.push({ lead_id: String(lead._id), lead_name: lead.name, status: 'skipped', path: 'g7', reason: result.reason })
+            }
+          } catch (err: any) {
+            lead_details.push({ lead_id: String(lead._id), lead_name: lead.name, status: 'error', path: 'g7', error: err.message })
+          }
+        }
+
+        // ── Process legacy leads via GPT-4o + triggerCampaignCall ─────────
+        for (const lead of legacyBatch) {
           const leadId = String(lead._id)
           const leadObjectId = new ObjectId(leadId)
 
-          // Fetch the last call transcript for this lead (most recent call first)
           const lastCallResults = await ctx.db.findMany('calls', {
             lead_id: leadId,
             transcript: { $exists: true, $ne: null },
           })
-
           const lastCall = (lastCallResults as any[]).sort(
             (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
           )[0]
+          const transcriptSnippet = lastCall?.transcript ? String(lastCall.transcript).slice(0, 1200) : null
 
-          const transcriptSnippet = lastCall?.transcript
-            ? String(lastCall.transcript).slice(0, 1200)
-            : null
-
-          // Build personalised re-engagement context via GPT-4o
           let reEngageContext = 'General friendly check-in — acknowledge previous conversation and ask if they are back in the market.'
-
           if (transcriptSnippet) {
             const gptResult = await ctx.openai.chat({
               model: 'gpt-4o',
               messages: [
-                {
-                  role: 'system',
-                  content: `You are a real-estate sales coach. Given a past call transcript, write a SHORT (2-3 sentence) re-engagement talking-point for a sales agent to use when calling this dormant lead again. Acknowledge their previous concern, note that circumstances may have changed, and keep tone warm and non-pushy. Return plain text only.`,
-                },
-                {
-                  role: 'user',
-                  content: `Lead name: ${lead.name}\nPrevious status: ${lead.status}\nLast call transcript excerpt:\n${transcriptSnippet}`,
-                },
+                { role: 'system', content: 'You are a real-estate sales coach. Given a past call transcript, write a SHORT (2-3 sentence) re-engagement talking-point for a sales agent. Acknowledge their previous concern, note circumstances may have changed, keep warm and non-pushy. Plain text only.' },
+                { role: 'user', content: `Lead: ${lead.name}\nStatus: ${lead.status}\nTranscript:\n${transcriptSnippet}` },
               ],
               temperature: 0.4,
               max_tokens: 200,
@@ -115,111 +130,56 @@ export async function POST(request: NextRequest) {
             reEngageContext = gptResult.content.trim()
           }
 
-          await ctx.act('context_built', `Re-engagement context ready for ${lead.name}`, {
-            parameters: { lead_id: leadId, has_transcript: !!transcriptSnippet },
-            result: { context_preview: reEngageContext.slice(0, 120) },
-          })
-
           const cooldownMins = parseInt(process.env.OUTBOUND_COOLDOWN_MINUTES || '240')
           if (await leadHasRecentOutboundCall(leadObjectId, cooldownMins)) {
-            await ctx.act('cooldown_skip', `Skipping re-engagement call for ${lead.name}`, {
-              parameters: {
-                lead_id: leadId,
-                reason: `Lead contacted within ${cooldownMins}m cooldown window`,
-              },
-            })
-            lead_details.push({
-              lead_id: leadId,
-              lead_name: lead.name,
-              status: 'cooldown_skipped',
-              reason: `Lead contacted within ${cooldownMins}m cooldown window`,
-            })
+            lead_details.push({ lead_id: leadId, lead_name: lead.name, status: 'cooldown_skipped', path: 'legacy' })
             continue
           }
 
-          const lockAcquired = await tryAcquireLeadLock(leadId, 're_engage', 'Executing re-engagement call')
+          const lockAcquired = await tryAcquireLeadLock(leadId, 're_engage', 'Legacy re-engagement call')
           if (!lockAcquired) {
-            await ctx.act('reengagement_skip', `Skipping re-engagement call for ${lead.name} due to lock conflict`, {
-              parameters: { lead_id: leadId },
-              error: 'cron_lock_conflict',
-            })
-            lead_details.push({ lead_id: leadId, lead_name: lead.name, status: 'skipped', reason: 'cron_lock_conflict' })
+            lead_details.push({ lead_id: leadId, lead_name: lead.name, status: 'lock_conflict', path: 'legacy' })
             continue
           }
 
-          // Trigger Vapi outbound call via ctx.vapi
           const result = await ctx.vapi.triggerCampaignCall(
-            {
-              phone: lead.phone,
-              name: lead.name,
-              budget_range: lead.budget_range,
-              location_pref: lead.location_pref,
-              property_type: lead.property_type,
-              notes: lead.notes,
-            },
-            {
-              campaign_name: 'Dead Lead Re-engagement',
-              script_template: reEngageContext,
-            }
+            { phone: lead.phone, name: lead.name, budget_range: lead.budget_range, location_pref: lead.location_pref, property_type: lead.property_type, notes: lead.notes },
+            { campaign_name: 'Dead Lead Re-engagement', script_template: reEngageContext }
           )
 
           if (result.success) {
-            // Log the call record
             await ctx.db.insertOne('calls', {
-              lead_id: leadId,
-              lead_name: lead.name,
-              lead_phone: lead.phone,
-              agent_name: 'The Dead Lead Re-engager',
-              agent_id: process.env.VAPI_ASSISTANT_OUTBOUND_ID || 'system',
-              campaign_id: 'auto-re-engage',
-              direction: 'outbound',
-              call_type: 're_engagement',
-              duration: 0,
-              disposition: 'queued',
-              call_outcome: 'pending',
-              vapi_call_id: result.callId,
-              created_at: new Date(),
+              lead_id: leadId, lead_name: lead.name, lead_phone: lead.phone,
+              agent_name: 'The Re-engager (Legacy)', agent_id: process.env.VAPI_ASSISTANT_OUTBOUND_ID || 'system',
+              campaign_id: 'auto-re-engage', direction: 'outbound', call_type: 're_engagement',
+              duration: 0, disposition: 'queued', call_outcome: 'pending',
+              vapi_call_id: result.callId, created_at: new Date(),
             })
-
-            // Stamp last_contacted_at so this lead doesn't re-qualify tomorrow
             await ctx.db.updateOne('leads', { _id: lead._id }, {
-              $set: {
-                last_contacted_at: now,
-                updated_at: now,
-                status: 'contacted',
-              },
+              $set: { last_contacted_at: now, updated_at: now, status: 'contacted' },
             })
-
-            await ctx.act('reengagement_call_triggered', `Re-engagement call queued for ${lead.name}`, {
-              parameters: { lead_id: leadId, phone: lead.phone },
-              result: { vapi_call_id: result.callId },
-            })
-
-            lead_details.push({ lead_id: leadId, lead_name: lead.name, status: 'triggered', vapi_call_id: result.callId })
             triggeredCount++
+            lead_details.push({ lead_id: leadId, lead_name: lead.name, status: 'triggered', path: 'legacy', vapi_call_id: result.callId })
           } else {
-            await ctx.act('reengagement_call_failed', `Vapi call failed for ${lead.name}`, {
-              parameters: { lead_id: leadId },
-              error: result.error || 'vapi_error',
-            })
-            lead_details.push({ lead_id: leadId, lead_name: lead.name, status: 'failed', error: result.error })
+            lead_details.push({ lead_id: leadId, lead_name: lead.name, status: 'failed', path: 'legacy', error: result.error })
           }
 
-          // Rate-limit guard
-          await new Promise((r) => setTimeout(r, 1000))
+          await new Promise((r) => setTimeout(r, 30000)) // 30-sec stagger
         }
 
-        // ── Step 3: result_analysis ───────────────────────────────────────
+        const totalScanned = g7Batch.length + legacyBatch.length
         await ctx.think('result_analysis',
-          `Processed ${batch.length} dead leads. Successfully triggered ${triggeredCount} re-engagement call(s). ${batch.length - triggeredCount} failed or were skipped.`,
-          { confidence: 0.95, metadata: { triggered: triggeredCount, total: batch.length } }
+          `Processed ${totalScanned} leads (${g7Batch.length} G7 + ${legacyBatch.length} legacy). Triggered ${triggeredCount} call(s).`,
+          { confidence: 0.95, metadata: { triggered: triggeredCount, total: totalScanned } }
         )
 
         return {
           triggered_calls: triggeredCount,
-          total_scanned: batch.length,
+          total_scanned: totalScanned,
+          g7_candidates: g7Batch.length,
+          legacy_candidates: legacyBatch.length,
           lead_details,
-          summary: `Triggered ${triggeredCount} re-engagement call(s) for ${batch.length} dormant lead(s).`,
+          summary: `Triggered ${triggeredCount} re-engagement call(s) from ${totalScanned} candidates (${g7Batch.length} visit-data + ${legacyBatch.length} legacy).`,
         }
       },
     })
@@ -229,13 +189,15 @@ export async function POST(request: NextRequest) {
       runId,
       triggered: (output as any)?.triggered_calls ?? 0,
       total_due: (output as any)?.total_scanned ?? 0,
+      g7_candidates: (output as any)?.g7_candidates ?? 0,
+      legacy_candidates: (output as any)?.legacy_candidates ?? 0,
       summary: (output as any)?.summary ?? '',
     })
 
   } catch (error: any) {
     console.error('[Cron/ReEngage] Error:', error)
     return NextResponse.json(
-      { success: false, error: 'Dead Lead Re-engager run failed', run_id: error?.runId },
+      { success: false, error: 'Re-engager run failed', run_id: error?.runId },
       { status: 500 }
     )
   }

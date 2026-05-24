@@ -123,16 +123,6 @@ export async function triggerOutboundCall(
       endCallMessage: 'Thank you for your time. Have a great day!',
     }
 
-    console.log('[vapi-trigger DEBUG] Full payload to Vapi:', JSON.stringify({
-      assistant_id: params.assistantId,
-      assistantOverrides_keys: Object.keys(body.assistantOverrides || {}),
-      has_systemMessage: !!body.assistantOverrides?.systemMessage,
-      has_firstMessage: !!body.assistantOverrides?.firstMessage,
-      has_model_override: !!body.assistantOverrides?.model,
-      variableValues_keys: Object.keys(body.assistantOverrides?.variableValues || {}),
-      full_overrides: body.assistantOverrides,
-    }, null, 2))
-
     opts?.logHook?.({
       stage: 'request',
       operation: 'triggerOutboundCall',
@@ -252,6 +242,52 @@ export async function triggerCampaignCall(lead: {
       campaign_name: campaignContext?.campaign_name || 'Direct outreach',
       script_template: campaignContext?.script_template || 'General property inquiry',
       premium_properties_context: propertiesContext || 'No specific premium properties listed.',
+    },
+  }, opts)
+}
+
+/**
+ * G7: Trigger a re-engage call for a lead with prior visit/engagement history.
+ * Uses the dedicated REENGAGE assistant (falls back to OUTBOUND if not set).
+ */
+export async function triggerReengageCall(params: {
+  phone: string
+  name: string
+  visitType: string
+  lastVisitProperty: string
+  lastVisitPropertyLocation?: string
+  lastVisitDateHuman: string
+  daysSinceVisit: number
+  lastVisitSummary?: string
+  propertyType?: string
+  locationPref?: string
+  budgetRange?: string
+  brokerName?: string
+  brokerPhone?: string
+}, opts?: { logHook?: VapiLogHook }): Promise<VapiCallResponse> {
+  const assistantId = process.env.VAPI_ASSISTANT_REENGAGE_ID || process.env.VAPI_ASSISTANT_OUTBOUND_ID
+  if (!assistantId) {
+    return { success: false, error: 'VAPI_ASSISTANT_REENGAGE_ID not configured' }
+  }
+
+  return triggerOutboundCall({
+    assistantId,
+    customerPhone: params.phone,
+    customerName: params.name,
+    metadata: {
+      call_purpose: 'reengage',
+      customer_name: params.name,
+      visit_type: params.visitType,
+      last_visit_property: params.lastVisitProperty,
+      last_visit_property_location: params.lastVisitPropertyLocation || '',
+      last_visit_date_human: params.lastVisitDateHuman,
+      days_since_visit: String(params.daysSinceVisit),
+      last_visit_summary: params.lastVisitSummary || '',
+      property_type: params.propertyType || '',
+      location_pref: params.locationPref || '',
+      budget_range: params.budgetRange || '',
+      broker_name: params.brokerName || 'Aapka broker',
+      broker_phone: params.brokerPhone || '',
     },
   }, opts)
 }

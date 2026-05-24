@@ -69,6 +69,29 @@ export async function POST(request: NextRequest) {
       }
     } else if (messageType === 'post_call_followup') {
       messageText = whatsappService.renderPostCallFollowup(lead as any, serializedBroker, details, lang)
+    } else if (messageType === 'reengage_followup') {
+      // G7: visit-type-aware re-engage follow-up
+      const appointment = await db.collection('appointments').findOne(
+        { lead_id: String(lead_id), status: { $nin: ['cancelled', 'deleted'] }, is_deleted: { $ne: true } },
+        { sort: { scheduled_at: -1 } }
+      )
+      const apptDate = appointment?.scheduled_at
+        ? new Date(appointment.scheduled_at).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', month: 'short', day: 'numeric' })
+        : 'TBD'
+      const apptTime = appointment?.scheduled_at
+        ? new Date(appointment.scheduled_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', hour12: true })
+        : 'TBD'
+
+      messageText = whatsappService.renderReengageFollowup({
+        customerName: (lead as any).name || 'Customer',
+        visitType: (lead as any).last_visit_type || 'site_visit',
+        lastVisitProperty: (lead as any).last_visit_property || 'the property',
+        propertyLocation: appointment?.location || (lead as any).location_pref || '',
+        appointmentDateHuman: apptDate,
+        appointmentTimeHuman: apptTime,
+        brokerName: serializedBroker.name || 'Your Agent',
+        brokerPhone: serializedBroker.phone || '',
+      }, lang)
     } else {
       messageText = details || 'Hello from GharSoch'
     }

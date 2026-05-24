@@ -50,6 +50,21 @@ export default function LeadsSection() {
   const { role } = useUserRole()
   const canAdd = role === 'admin' || role === 'tech' || role === 'broker'
 
+  // G7: Previous Engagement state
+  const [showPriorEngagement, setShowPriorEngagement] = useState(false)
+  const [lastVisitType, setLastVisitType] = useState('')
+  const [lastVisitPropertyId, setLastVisitPropertyId] = useState('')
+  const [lastVisitDate, setLastVisitDate] = useState('')
+  const [lastVisitSummary, setLastVisitSummary] = useState('')
+  const [properties, setProperties] = useState<Array<{ _id: string; title: string; location: string }>>([])
+
+  useEffect(() => {
+    fetch('/api/properties?limit=200')
+      .then(r => r.json())
+      .then(d => setProperties(d.data || d.properties || []))
+      .catch(() => {})
+  }, [])
+
   const fetchLeads = useCallback(async () => {
     setLoading(true)
     const p = new URLSearchParams()
@@ -71,7 +86,14 @@ export default function LeadsSection() {
   const handleSave = async () => {
     const url = '/api/leads'
     const method = editingId ? 'PUT' : 'POST'
-    const body = editingId ? { ...form, _id: editingId } : form
+    const engagementFields = (showPriorEngagement && lastVisitType && lastVisitPropertyId && lastVisitDate) ? {
+      last_visit_type: lastVisitType,
+      last_visit_property_id: lastVisitPropertyId,
+      last_visit_date: new Date(lastVisitDate + 'T11:00:00+05:30').toISOString(),
+      last_visit_summary: lastVisitSummary,
+      last_visit_property: properties.find(p => p._id === lastVisitPropertyId)?.title || '',
+    } : {}
+    const body = editingId ? { ...form, ...engagementFields, _id: editingId } : { ...form, ...engagementFields }
     
     const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
     const data = await r.json()
@@ -79,6 +101,7 @@ export default function LeadsSection() {
       setShowAdd(false); 
       setForm({ name: '', phone: '', email: '', source: '', budget_range: '', location_pref: '', property_type: '', notes: '', timeline: '', place: '', next_follow_up_date: '', followup_reason: '' }); 
       setEditingId(null);
+      setShowPriorEngagement(false); setLastVisitType(''); setLastVisitPropertyId(''); setLastVisitDate(''); setLastVisitSummary('');
       fetchLeads() 
     } else if (r.status === 409 && data.reason === 'duplicate_phone') {
       if (window.confirm(data.message + '\n\nClick OK to open this lead.')) {
@@ -261,6 +284,57 @@ export default function LeadsSection() {
                 <div><Label className="text-xs">Follow-up Time</Label><Input type="datetime-local" value={form.next_follow_up_date} onChange={e => setForm(f => ({ ...f, next_follow_up_date: e.target.value }))} /></div>
                 <div className="col-span-2"><Label className="text-xs">Follow-up Reason</Label><Input placeholder="Why are we following up?" value={form.followup_reason} onChange={e => setForm(f => ({ ...f, followup_reason: e.target.value }))} /></div>
                 <div className="col-span-2"><Label className="text-xs">Notes</Label><Textarea placeholder="Notes..." value={form.notes} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} rows={2} /></div>
+
+                {/* G7: Previous Engagement collapsible */}
+                {!editingId && (
+                  <div className="col-span-2 border-t pt-3 mt-1">
+                    <button
+                      type="button"
+                      onClick={() => setShowPriorEngagement(!showPriorEngagement)}
+                      className="flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground transition-colors"
+                    >
+                      {showPriorEngagement ? '▼' : '▶'} Previous Engagement (optional)
+                    </button>
+                    {showPriorEngagement && (
+                      <div className="mt-3 space-y-3 pl-3 border-l-2" style={{ borderColor: 'var(--border)' }}>
+                        <div>
+                          <Label className="text-xs">Engagement Type</Label>
+                          <Select value={lastVisitType} onValueChange={setLastVisitType}>
+                            <SelectTrigger><SelectValue placeholder="Select type" /></SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="site_visit">Site Visit</SelectItem>
+                              <SelectItem value="office_walkin">Office Walk-in</SelectItem>
+                              <SelectItem value="phone_enquiry">Phone Enquiry</SelectItem>
+                              <SelectItem value="online_form">Online Form</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        <div>
+                          <Label className="text-xs">Property They Engaged With</Label>
+                          <Select value={lastVisitPropertyId} onValueChange={setLastVisitPropertyId}>
+                            <SelectTrigger><SelectValue placeholder="Select property" /></SelectTrigger>
+                            <SelectContent>
+                              {properties.map(p => (
+                                <SelectItem key={p._id} value={p._id}>{p.title} — {p.location}</SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        <div>
+                          <Label className="text-xs">When Did It Happen?</Label>
+                          <Input type="date" value={lastVisitDate} onChange={e => setLastVisitDate(e.target.value)} max={new Date().toISOString().split('T')[0]} />
+                        </div>
+                        <div>
+                          <Label className="text-xs">Notes From That Engagement</Label>
+                          <Textarea value={lastVisitSummary} onChange={e => setLastVisitSummary(e.target.value)} placeholder="What were their concerns? Why did they go cold?" rows={2} />
+                        </div>
+                        <div className="text-xs text-muted-foreground bg-muted/50 rounded px-3 py-2">
+                          ⓘ Adding engagement history will trigger an automated re-engagement call within 1-2 minutes after saving.
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
               <div className="flex justify-end gap-2 mt-3">
                 <Button variant="outline" size="sm" onClick={() => { setShowAdd(false); setEditingId(null); }}>Cancel</Button>

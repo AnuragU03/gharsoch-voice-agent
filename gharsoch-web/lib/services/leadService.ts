@@ -272,6 +272,15 @@ export async function createLead(input: CreateLeadInput): Promise<CreateLeadResu
 
   const { broker_id, ...restInput } = normalizedInput;
 
+  // G7: if visit history is present, auto-stamp as warm reengagement candidate
+  const hasVisitHistory = restInput.last_visit_property_id && restInput.last_visit_date && restInput.last_visit_type
+  if (hasVisitHistory) {
+    restInput.status = restInput.status || 'warm'
+    restInput.source = restInput.source || 'reengagement_candidate'
+    restInput.lead_reengage_history = restInput.lead_reengage_history || []
+    restInput.reengage_no_answer_count = restInput.reengage_no_answer_count || 0
+  }
+
   const leadDoc = {
     ...DEFAULT_LEAD,
     ...restInput,
@@ -285,6 +294,17 @@ export async function createLead(input: CreateLeadInput): Promise<CreateLeadResu
   };
 
   const result = await leads.insertOne(leadDoc as any);
+
+  // G7: fire-and-forget re-engager eligibility check if visit data present
+  if (hasVisitHistory) {
+    import('@/lib/services/reengagerService')
+      .then(({ checkAndFireReengage }) =>
+        checkAndFireReengage(result.insertedId.toString())
+      )
+      .then((res) => console.log('[leadService.create] Re-engage trigger result:', res))
+      .catch((err) => console.error('[leadService.create] Re-engage trigger failed:', err.message))
+  }
+
   return { 
     ok: true, 
     lead_id: result.insertedId, 

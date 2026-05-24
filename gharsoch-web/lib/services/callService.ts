@@ -156,6 +156,22 @@ export async function leadHasRecentOutboundCall(
     return recentSameSource > 0
   }
 
+  // G7: source-aware cooldown for re-engager — only checks reengage-type calls
+  if (source === 're_engager') {
+    if (withinMinutes <= 0) return false
+    const cutoff = new Date(Date.now() - withinMinutes * 60 * 1000)
+    const effectiveCutoff = options?.floor && options.floor > cutoff ? options.floor : cutoff
+    const callsCol = await getCollection()
+    const recentReengage = await callsCol.countDocuments({
+      lead_id: { $in: [leadId, leadId.toString()] } as any,
+      direction: 'outbound',
+      call_type: { $in: ['reengage', 're_engagement'] },
+      superseded: { $ne: true },
+      created_at: { $gte: effectiveCutoff },
+    })
+    return recentReengage > 0
+  }
+
   if (withinMinutes <= 0) return false
 
   const cutoff = new Date(Date.now() - withinMinutes * 60 * 1000)

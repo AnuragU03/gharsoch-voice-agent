@@ -57,6 +57,23 @@ export interface Lead {
   last_call_summary?: string | null
   /** Escalation counter — incremented by flag_escalation tool in G2 */
   escalation_count?: number
+
+  // --- G7: Re-engage agent fields (all optional) ---
+  /** Type of previous engagement */
+  last_visit_type?: 'site_visit' | 'office_walkin' | 'phone_enquiry' | 'online_form'
+  /** Foreign key to properties._id */
+  last_visit_property_id?: string
+  /** When the re-engager last attempted a call to this lead */
+  last_reengage_attempted_at?: Date | null
+  /** History of re-engage attempts with outcomes */
+  lead_reengage_history?: Array<{
+    attempted_at: Date
+    call_id: string
+    outcome: string
+    visit_type_at_attempt: string
+  }>
+  /** Counter for no-answer attempts (future retry logic) */
+  reengage_no_answer_count?: number
 }
 
 export const DEFAULT_LEAD: Omit<Lead, '_id' | 'broker_id'> = {
@@ -102,4 +119,11 @@ export const DEFAULT_LEAD: Omit<Lead, '_id' | 'broker_id'> = {
   last_call_date: null,
   last_call_summary: null,
   escalation_count: 0,
+
+  // G7: Re-engage defaults
+  last_visit_type: undefined,
+  last_visit_property_id: undefined,
+  last_reengage_attempted_at: null,
+  lead_reengage_history: [],
+  reengage_no_answer_count: 0,
 }

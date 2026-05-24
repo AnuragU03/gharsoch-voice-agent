@@ -125,5 +125,61 @@ export const whatsappService = {
     }
 
     return `Hi ${lead.name},\n\nYour appointment has been successfully rescheduled.\nNew Details:\n📅 Date: ${newDate}\n🕒 Time: ${newTime}\n\nSee you then!\nGharSoch Team`
+  },
+
+  /**
+   * G7: Re-engage follow-up WhatsApp with visit-type variants.
+   */
+  renderReengageFollowup(params: {
+    customerName: string
+    visitType: string
+    lastVisitProperty: string
+    propertyLocation?: string
+    appointmentDateHuman: string
+    appointmentTimeHuman: string
+    brokerName: string
+    brokerPhone: string
+  }, lang: 'en' | 'hi' | 'hinglish' = 'hinglish'): string {
+    const { customerName, visitType, lastVisitProperty, propertyLocation, appointmentDateHuman, appointmentTimeHuman, brokerName, brokerPhone } = params
+
+    if (visitType === 'office_walkin') {
+      if (lang === 'en') {
+        return `Hi ${customerName}, following up on our chat. You're invited to our Kanjurmarg office on ${appointmentDateHuman} at ${appointmentTimeHuman}. Contact: ${brokerName} (${brokerPhone}). See you! — Sunrise Properties`
+      }
+      if (lang === 'hi') {
+        return `नमस्ते ${customerName} जी, आज हमारी बात हुई। आप ${appointmentDateHuman} ${appointmentTimeHuman} पर हमारे कांजुरमार्ग ऑफिस आ सकते हैं। संपर्क: ${brokerName} (${brokerPhone})। — Sunrise Properties`
+      }
+      return `Namaste ${customerName} ji, aaj humari baat huyi. Hum aapko humare Kanjurmarg office mein milne aane ka invitation bhej rahe hain ${appointmentDateHuman} ${appointmentTimeHuman} pe. Contact: ${brokerName} (${brokerPhone}). Milte hain! — Sunrise Properties`
+    }
+
+    if (visitType === 'phone_enquiry') {
+      if (lang === 'en') {
+        return `Hi ${customerName}, following up on our call. We've arranged a personal visit for you to ${lastVisitProperty} on ${appointmentDateHuman} at ${appointmentTimeHuman}. Location: ${propertyLocation || ''}. Contact: ${brokerName} (${brokerPhone}). — Sunrise Properties`
+      }
+      if (lang === 'hi') {
+        return `नमस्ते ${customerName} जी, आज हमारी बात हुई। ${lastVisitProperty} के लिए विज़िट ${appointmentDateHuman} ${appointmentTimeHuman} पर अरेंज की है। स्थान: ${propertyLocation || ''}। संपर्क: ${brokerName} (${brokerPhone})। — Sunrise Properties`
+      }
+      return `Namaste ${customerName} ji, aaj humari baat huyi. ${lastVisitProperty} ke saath ek personal visit arrange kar rahe hain ${appointmentDateHuman} ${appointmentTimeHuman} pe. Location: ${propertyLocation || ''}. Contact: ${brokerName} (${brokerPhone}). — Sunrise Properties`
+    }
+
+    if (visitType === 'online_form') {
+      if (lang === 'en') {
+        return `Hi ${customerName}, following up on your enquiry. We've arranged a personal visit for ${lastVisitProperty} on ${appointmentDateHuman} at ${appointmentTimeHuman}. Location: ${propertyLocation || ''}. Contact: ${brokerName} (${brokerPhone}). — Sunrise Properties`
+      }
+      if (lang === 'hi') {
+        return `नमस्ते ${customerName} जी, आज हमारी बात हुई आपकी एनक्वायरी के बारे में। ${lastVisitProperty} की विज़िट ${appointmentDateHuman} ${appointmentTimeHuman} पर है। स्थान: ${propertyLocation || ''}। संपर्क: ${brokerName} (${brokerPhone})। — Sunrise Properties`
+      }
+      return `Namaste ${customerName} ji, aaj humari baat huyi aapki website enquiry ke regarding. Hum ${lastVisitProperty} ki personal visit arrange kar rahe hain ${appointmentDateHuman} ${appointmentTimeHuman} pe. Location: ${propertyLocation || ''}. Contact: ${brokerName} (${brokerPhone}). — Sunrise Properties`
+    }
+
+    // Default: site_visit
+    if (lang === 'en') {
+      return `Hi ${customerName}, following up on our conversation about ${lastVisitProperty}. You're scheduled for a site visit on ${appointmentDateHuman} at ${appointmentTimeHuman}. Location: ${propertyLocation || ''}. Contact: ${brokerName} (${brokerPhone}). See you there! — Sunrise Properties`
+    }
+    if (lang === 'hi') {
+      return `नमस्ते ${customerName} जी, आज हमारी बात हुई ${lastVisitProperty} के बारे में। आप ${appointmentDateHuman} को ${appointmentTimeHuman} पर साइट विज़िट कर सकते हैं। स्थान: ${propertyLocation || ''}। संपर्क: ${brokerName} (${brokerPhone})। मिलते हैं! — Sunrise Properties`
+    }
+    return `Namaste ${customerName} ji, aaj humari baat huyi ${lastVisitProperty} ke baare mein. Aap ${appointmentDateHuman} ko ${appointmentTimeHuman} pe site visit kar sakte hain. Location: ${propertyLocation || ''}. Contact: ${brokerName} (${brokerPhone}). Milte hain! — Sunrise Properties`
   }
 }
+

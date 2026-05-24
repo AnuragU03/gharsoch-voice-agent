@@ -42,20 +42,25 @@ async function getCalendarId(broker_id: string): Promise<string> {
 
 export async function createCalendarEvent(broker_id: string, input: CalendarEventInput): Promise<CalendarEventResult> {
   try {
+    console.log('[GoogleCal] createCalendarEvent called. broker_id:', broker_id, 'lead:', input.lead_name, 'scheduled_at:', input.scheduled_at)
     const calendarId = await getCalendarId(broker_id)
+    console.log('[GoogleCal] Using calendarId:', calendarId)
     const eventBody = getEventBody(input)
+    console.log('[GoogleCal] Event summary:', eventBody.summary, 'start:', eventBody.start.dateTime)
 
     const response = await calendar.events.insert({
       calendarId,
       requestBody: eventBody,
     })
 
+    console.log('[GoogleCal] Event created! id:', response.data.id, 'link:', response.data.htmlLink)
     return {
       ok: true,
       event_id: response.data.id || undefined,
       event_url: response.data.htmlLink || undefined
     }
   } catch (err: any) {
+    console.error('[GoogleCal] createCalendarEvent FAILED:', err.message, err.code, err.status, JSON.stringify(err.errors || []))
     return { ok: false, error: err.message }
   }
 }

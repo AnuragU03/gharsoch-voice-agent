@@ -50,17 +50,25 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    await requireRole(['admin', 'tech'])
+    await requireRole(['admin', 'tech', 'broker'])
     const body = await request.json()
 
     if (!body.lead_id || !body.property_id || !body.scheduled_at) {
       return NextResponse.json({ success: false, error: 'lead_id, property_id, and scheduled_at are required' }, { status: 400 })
     }
 
+    // Fix timezone: datetime-local input from browser has no timezone indicator.
+    // Azure server runs in UTC, so "2026-05-27T07:49" would be interpreted as UTC.
+    // Append IST offset (+05:30) if no timezone indicator (Z, +, -) is present after the time.
+    let scheduledAt = body.scheduled_at
+    if (typeof scheduledAt === 'string' && !scheduledAt.match(/[Z+\-]\d/i) && !scheduledAt.endsWith('Z')) {
+      scheduledAt = scheduledAt + '+05:30'
+    }
+
     const appointment = await appointmentService.create({
       lead_id: body.lead_id,
       property_id: body.property_id,
-      scheduled_at: body.scheduled_at,
+      scheduled_at: scheduledAt,
       status: body.status || 'scheduled',
       notes: body.notes || '',
       broker_id: body.broker_id || process.env.DEFAULT_BROKER_ID || undefined,
@@ -80,7 +88,7 @@ export async function POST(request: NextRequest) {
 
 export async function PUT(request: NextRequest) {
   try {
-    await requireRole(['admin', 'tech'])
+    await requireRole(['admin', 'tech', 'broker'])
     const body = await request.json()
     const { _id, ...updates } = body
 
@@ -111,7 +119,7 @@ export async function PUT(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   try {
-    await requireRole(['admin', 'tech'])
+    await requireRole(['admin', 'tech', 'broker'])
     const { searchParams } = new URL(request.url)
     const id = searchParams.get('id')
     const all = searchParams.get('all')

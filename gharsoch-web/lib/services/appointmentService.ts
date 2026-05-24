@@ -263,9 +263,11 @@ export const appointmentService = {
     const appointmentId = String(result.insertedId)
 
     // G3.5 Google Calendar Sync (Manual path parity with Vapi tool)
+    console.log('[appointmentService] Calendar sync check. broker_id:', document.broker_id || 'MISSING')
     if (document.broker_id) {
       try {
         const broker = await db.collection('users').findOne({ _id: new ObjectId(document.broker_id) })
+        console.log('[appointmentService] Broker lookup:', broker ? `found (${broker.name})` : 'NOT FOUND', 'calendar_enabled:', broker?.google_calendar_enabled)
         if (broker && broker.google_calendar_enabled !== false) {
           const brokerName = broker.name || 'Your Broker'
           const cal = await createCalendarEvent(document.broker_id, {
@@ -287,13 +289,18 @@ export const appointmentService = {
             document.calendar_event_id = cal.event_id
             document.calendar_event_url = cal.event_url
             document.calendar_provider = 'google'
+            console.log('[appointmentService] Calendar event created:', cal.event_id)
           } else {
             console.error('[appointmentService] Calendar create failed:', cal.error)
           }
+        } else {
+          console.log('[appointmentService] Calendar sync skipped: broker not found or calendar disabled')
         }
       } catch (err) {
         console.error('[appointmentService] Calendar threw:', err)
       }
+    } else {
+      console.log('[appointmentService] Calendar sync skipped: no broker_id on document')
     }
 
     return serializeAppointment({ ...document, _id: result.insertedId })

@@ -38,11 +38,18 @@ export async function createClientAction(formData: FormData) {
   const location_pref = formData.get('location_pref') as string;
   const notes = formData.get('notes') as string | null;
 
+  // G7: engagement fields
+  const last_visit_type = formData.get('last_visit_type') as string | null;
+  const last_visit_property_id = formData.get('last_visit_property_id') as string | null;
+  const last_visit_date = formData.get('last_visit_date') as string | null;
+  const last_visit_property = formData.get('last_visit_property') as string | null;
+  const last_visit_summary = formData.get('last_visit_summary') as string | null;
+
   if (!name || !phone) {
     return { success: false, error: 'Name and phone are required.' };
   }
 
-  const payload = {
+  const payload: Record<string, any> = {
     name,
     phone,
     email: email || '',
@@ -52,6 +59,15 @@ export async function createClientAction(formData: FormData) {
     location_pref: location_pref || '',
     notes: notes || '',
   };
+
+  // G7: attach engagement fields if all 3 required fields present
+  if (last_visit_type && last_visit_property_id && last_visit_date) {
+    payload.last_visit_type = last_visit_type;
+    payload.last_visit_property_id = last_visit_property_id;
+    payload.last_visit_date = new Date(last_visit_date + 'T11:00:00+05:30');
+    payload.last_visit_property = last_visit_property || '';
+    payload.last_visit_summary = last_visit_summary || '';
+  }
 
   try {
     // Dedup check: query directly to ensure broker-scoping (listClients doesn't support it yet)

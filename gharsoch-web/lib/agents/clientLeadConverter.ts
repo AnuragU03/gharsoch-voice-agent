@@ -76,6 +76,14 @@ export async function runClientLeadConverter(clientId: string): Promise<{ runId:
         qualification_status: 'pending',
         status: 'new',
         dnd_status: false,
+        // G7: forward engagement fields — triggers re-engage call via leadService.create
+        ...(client.last_visit_type && client.last_visit_property_id && client.last_visit_date ? {
+          last_visit_type: client.last_visit_type,
+          last_visit_property_id: client.last_visit_property_id,
+          last_visit_date: client.last_visit_date,
+          last_visit_property: client.last_visit_property || '',
+          last_visit_summary: client.last_visit_summary || '',
+        } : {}),
       })
 
       if (!result.ok) {

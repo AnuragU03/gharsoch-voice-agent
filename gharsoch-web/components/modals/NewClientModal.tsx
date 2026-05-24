@@ -19,6 +19,11 @@ interface ClientFormState {
   budget_range: string
   location_pref: string
   notes: string
+  // G7: engagement fields
+  last_visit_type: string
+  last_visit_property_id: string
+  last_visit_date: string
+  last_visit_summary: string
 }
 
 interface Props {
@@ -39,6 +44,10 @@ function buildInitialState(initialData?: Partial<Client | SerializedClient> | nu
     budget_range: String(initialData?.budget_range || ''),
     location_pref: String(initialData?.location_pref || ''),
     notes: String(initialData?.notes || ''),
+    last_visit_type: String((initialData as any)?.last_visit_type || ''),
+    last_visit_property_id: String((initialData as any)?.last_visit_property_id || ''),
+    last_visit_date: '',
+    last_visit_summary: String((initialData as any)?.last_visit_summary || ''),
   }
 }
 
@@ -47,11 +56,21 @@ export function NewClientModal({ open, onClose, initialData, entityId }: Props) 
   const [form, setForm] = useState<ClientFormState>(buildInitialState(initialData, entityId))
   const [loading, setLoading] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
+  const [showEngagement, setShowEngagement] = useState(false)
+  const [properties, setProperties] = useState<Array<{ _id: string; title: string; location: string }>>([])
+
+  useEffect(() => {
+    fetch('/api/properties?limit=200')
+      .then(r => r.json())
+      .then(d => setProperties(d.data || d.properties || []))
+      .catch(() => {})
+  }, [])
 
   useEffect(() => {
     if (open) {
       setForm(buildInitialState(initialData, entityId))
       setErrorMsg('')
+      setShowEngagement(false)
     }
   }, [entityId, initialData, open])
 
@@ -202,6 +221,78 @@ export function NewClientModal({ open, onClose, initialData, entityId }: Props) 
               className="flex min-h-[80px] w-full rounded-md border border-hairline bg-surface-2 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent-soft"
             />
           </div>
+
+          {/* G7: Previous Engagement section — only on create */}
+          {!isEditMode && (
+            <div className="space-y-3 border-t border-hairline pt-4">
+              <button
+                type="button"
+                onClick={() => setShowEngagement(!showEngagement)}
+                className="flex items-center gap-2 text-sm text-ink-2 hover:text-ink transition-colors"
+              >
+                {showEngagement ? '▼' : '▶'} Previous Engagement (optional)
+              </button>
+              {showEngagement && (
+                <div className="space-y-3 pl-3 border-l-2 border-hairline">
+                  <div className="space-y-2">
+                    <label className="text-sm font-medium">Engagement Type</label>
+                    <select
+                      name="last_visit_type"
+                      value={form.last_visit_type}
+                      onChange={(e) => setForm(f => ({ ...f, last_visit_type: e.target.value }))}
+                      className="flex h-10 w-full rounded-md border border-hairline bg-surface-2 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent-soft"
+                    >
+                      <option value="">Select type</option>
+                      <option value="site_visit">Site Visit</option>
+                      <option value="office_walkin">Office Walk-in</option>
+                      <option value="phone_enquiry">Phone Enquiry</option>
+                      <option value="online_form">Online Form</option>
+                    </select>
+                  </div>
+                  <div className="space-y-2">
+                    <label className="text-sm font-medium">Property They Engaged With</label>
+                    <select
+                      name="last_visit_property_id"
+                      value={form.last_visit_property_id}
+                      onChange={(e) => setForm(f => ({ ...f, last_visit_property_id: e.target.value }))}
+                      className="flex h-10 w-full rounded-md border border-hairline bg-surface-2 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent-soft"
+                    >
+                      <option value="">Select property</option>
+                      {properties.map(p => (
+                        <option key={p._id} value={p._id}>{p.title} — {p.location}</option>
+                      ))}
+                    </select>
+                  </div>
+                  {/* Hidden field for property name (needed by backend) */}
+                  <input type="hidden" name="last_visit_property" value={properties.find(p => p._id === form.last_visit_property_id)?.title || ''} />
+                  <div className="space-y-2">
+                    <label className="text-sm font-medium">When Did It Happen?</label>
+                    <input
+                      type="date"
+                      name="last_visit_date"
+                      value={form.last_visit_date}
+                      onChange={(e) => setForm(f => ({ ...f, last_visit_date: e.target.value }))}
+                      max={new Date().toISOString().split('T')[0]}
+                      className="flex h-10 w-full rounded-md border border-hairline bg-surface-2 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent-soft"
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <label className="text-sm font-medium">Notes From That Engagement</label>
+                    <textarea
+                      name="last_visit_summary"
+                      value={form.last_visit_summary}
+                      onChange={(e) => setForm(f => ({ ...f, last_visit_summary: e.target.value }))}
+                      placeholder="What were their concerns? Why did they go cold?"
+                      className="flex min-h-[60px] w-full rounded-md border border-hairline bg-surface-2 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent-soft"
+                    />
+                  </div>
+                  <div className="text-xs text-ink-3 bg-surface-2 rounded px-3 py-2">
+                    ⓘ Adding engagement history will trigger an automated re-engagement call within 1-2 minutes after the client is qualified.
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           <DialogFooter className="mt-6">
             <button

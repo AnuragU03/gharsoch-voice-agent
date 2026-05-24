@@ -17,4 +17,11 @@ export interface Client {
   lead_score?: number;
   created_at: Date;
   updated_at: Date;
+
+  // G7: Previous engagement fields (optional)
+  last_visit_type?: 'site_visit' | 'office_walkin' | 'phone_enquiry' | 'online_form';
+  last_visit_property_id?: string;
+  last_visit_date?: Date | null;
+  last_visit_property?: string;
+  last_visit_summary?: string;
 }

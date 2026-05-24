@@ -1,13 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getCollection } from '@/lib/mongodb'
 import { ObjectId } from 'mongodb'
-import { DEFAULT_APPOINTMENT } from '@/models/Appointment'
+import { appointmentService } from '@/lib/services/appointmentService'
 import { authErrorResponse, requireRole, requireSession } from '@/lib/auth'
 
 export async function GET(request: NextRequest) {
   try {
     await requireSession()
-    // Phase 11.5: filter appointments by session.user.brokerage_id via linked lead/property.
     const { searchParams } = new URL(request.url)
     const status = searchParams.get('status')
     const leadId = searchParams.get('leadId')
@@ -52,23 +51,24 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     await requireRole(['admin', 'tech'])
-    // Phase 11.5: verify lead/property belongs to session.user.brokerage_id.
     const body = await request.json()
-    const appointments = await getCollection('appointments')
 
-    const appointment = {
-      ...DEFAULT_APPOINTMENT,
-      ...body,
-      scheduled_at: new Date(body.scheduled_at),
-      created_at: new Date(),
-      updated_at: new Date(),
+    if (!body.lead_id || !body.property_id || !body.scheduled_at) {
+      return NextResponse.json({ success: false, error: 'lead_id, property_id, and scheduled_at are required' }, { status: 400 })
     }
 
-    const result = await appointments.insertOne(appointment)
+    const appointment = await appointmentService.create({
+      lead_id: body.lead_id,
+      property_id: body.property_id,
+      scheduled_at: body.scheduled_at,
+      status: body.status || 'scheduled',
+      notes: body.notes || '',
+      broker_id: body.broker_id || process.env.DEFAULT_BROKER_ID || undefined,
+    })
 
     return NextResponse.json({
       success: true,
-      appointment: { ...appointment, _id: result.insertedId },
+      appointment,
     })
   } catch (error) {
     const authResponse = authErrorResponse(error)
@@ -81,7 +81,6 @@ export async function POST(request: NextRequest) {
 export async function PUT(request: NextRequest) {
   try {
     await requireRole(['admin', 'tech'])
-    // Phase 11.5: verify appointment belongs to session.user.brokerage_id.
     const body = await request.json()
     const { _id, ...updates } = body
 
@@ -113,7 +112,6 @@ export async function PUT(request: NextRequest) {
 export async function DELETE(request: NextRequest) {
   try {
     await requireRole(['admin', 'tech'])
-    // Phase 11.5: verify appointment belongs to session.user.brokerage_id.
     const { searchParams } = new URL(request.url)
     const id = searchParams.get('id')
     const all = searchParams.get('all')

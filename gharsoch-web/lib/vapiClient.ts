@@ -123,12 +123,15 @@ export async function triggerOutboundCall(
       endCallMessage: 'Thank you for your time. Have a great day!',
     }
 
-    console.log('[vapi-trigger] Sending to Vapi:', JSON.stringify({
+    console.log('[vapi-trigger DEBUG] Full payload to Vapi:', JSON.stringify({
       assistant_id: params.assistantId,
-      variable_values: finalVariableValues,
-      current_date_check: finalVariableValues.current_date_human_ist,
-      current_date_actual_now: new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }),
-    }))
+      assistantOverrides_keys: Object.keys(body.assistantOverrides || {}),
+      has_systemMessage: !!body.assistantOverrides?.systemMessage,
+      has_firstMessage: !!body.assistantOverrides?.firstMessage,
+      has_model_override: !!body.assistantOverrides?.model,
+      variableValues_keys: Object.keys(body.assistantOverrides?.variableValues || {}),
+      full_overrides: body.assistantOverrides,
+    }, null, 2))
 
     opts?.logHook?.({
       stage: 'request',

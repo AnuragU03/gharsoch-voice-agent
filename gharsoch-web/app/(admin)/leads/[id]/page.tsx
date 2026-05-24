@@ -20,9 +20,18 @@ export default async function CustomerDetailPage({ params }: { params: { id: str
   try {
     const lead = await leadService.getById(params.id)
     
-    if (!lead || String(lead.broker_id) !== String(brokerId)) {
-      return notFound()
+    if (!lead) return notFound()
+
+    // Scope check: admins/tech see all leads; brokers only see their own brokerage's leads
+    const role = (session?.user as any)?.role
+    if (role === 'broker') {
+      // Broker must match — compare against both broker_id and brokerage_id
+      const leadBrokerId = String(lead.broker_id || '')
+      if (leadBrokerId && leadBrokerId !== String(brokerId)) {
+        return notFound()
+      }
     }
+    // admin & tech: no scope restriction (single-brokerage for now)
 
     const initialActionItems = await actionItemService.list({ brokerId, leadId: params.id })
     

@@ -97,6 +97,13 @@ export async function PUT(request: NextRequest) {
     }
 
     const appointments = await getCollection('appointments')
+
+    // Fetch existing to check calendar event
+    const existing = await appointments.findOne({ _id: new ObjectId(_id) })
+    if (!existing) {
+      return NextResponse.json({ success: false, error: 'Appointment not found' }, { status: 404 })
+    }
+
     if (updates.scheduled_at) {
       // Fix timezone: same logic as POST — append IST offset if no timezone indicator present
       let scheduledAt = updates.scheduled_at
@@ -113,6 +120,36 @@ export async function PUT(request: NextRequest) {
 
     if (result.matchedCount === 0) {
       return NextResponse.json({ success: false, error: 'Appointment not found' }, { status: 404 })
+    }
+
+    // Calendar sync: delete on cancel, update on reschedule
+    const brokerId = existing.broker_id
+    const calEventId = existing.calendar_event_id
+
+    if (brokerId && calEventId) {
+      try {
+        const { deleteCalendarEvent, updateCalendarEvent } = await import('@/lib/services/googleCalendarService')
+
+        if (updates.status === 'cancelled') {
+          // Immediately remove from Google Calendar
+          const del = await deleteCalendarEvent(brokerId, calEventId)
+          if (del.ok) {
+            await appointments.updateOne(
+              { _id: new ObjectId(_id) },
+              { $unset: { calendar_event_id: '', calendar_event_url: '' } }
+            )
+            console.log('[appointments PUT] Calendar event deleted on cancel:', calEventId)
+          }
+        } else if (updates.scheduled_at) {
+          // Reschedule — update calendar event time
+          const upd = await updateCalendarEvent(brokerId, calEventId, {
+            scheduled_at: updates.scheduled_at,
+          } as any)
+          console.log('[appointments PUT] Calendar event updated:', upd.ok ? 'success' : upd.error)
+        }
+      } catch (err: any) {
+        console.error('[appointments PUT] Calendar sync failed (non-fatal):', err.message)
+      }
     }
 
     return NextResponse.json({ success: true, modified: result.modifiedCount })

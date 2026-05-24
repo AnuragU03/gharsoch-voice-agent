@@ -1,7 +1,8 @@
 import { useState } from 'react'
+import Link from 'next/link'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Phone, Clock, BrainCircuit, Play, FileText, ChevronDown, ChevronUp } from 'lucide-react'
+import { Phone, Clock, FileText, ChevronDown, ChevronUp, ArrowRight } from 'lucide-react'
 import type { SerializedCall } from '@/lib/services/callService'
 
 interface CallHistoryRowProps {
@@ -10,7 +11,6 @@ interface CallHistoryRowProps {
 }
 
 export function CallHistoryRow({ call, onAnalyzed }: CallHistoryRowProps) {
-  const [analyzing, setAnalyzing] = useState(false)
   const [expanded, setExpanded] = useState(false)
 
   const isAnalyzed = !!call.analyzed_at
@@ -21,20 +21,6 @@ export function CallHistoryRow({ call, onAnalyzed }: CallHistoryRowProps) {
       case 'positive': return 'bg-green-500/10 text-green-600 border-green-500/20'
       case 'negative': return 'bg-red-500/10 text-red-600 border-red-500/20'
       default: return 'bg-muted/50 text-muted-foreground border-border'
-    }
-  }
-
-  const handleAnalyze = async () => {
-    setAnalyzing(true)
-    try {
-      const res = await fetch(`/api/calls/${call._id}/analyze`, { method: 'POST' })
-      if (res.ok) {
-        onAnalyzed()
-      }
-    } catch (error) {
-      console.error(error)
-    } finally {
-      setAnalyzing(false)
     }
   }
 
@@ -77,12 +63,14 @@ export function CallHistoryRow({ call, onAnalyzed }: CallHistoryRowProps) {
         </div>
 
         <div className="flex flex-col items-end gap-2 shrink-0 ml-4">
-          {!isAnalyzed ? (
-            <Button size="sm" variant="secondary" onClick={handleAnalyze} disabled={analyzing}>
-              <BrainCircuit className={`h-4 w-4 mr-2 ${analyzing ? 'animate-pulse text-primary' : ''}`} />
-              {analyzing ? 'Analyzing...' : 'Analyze Call'}
-            </Button>
-          ) : (
+          <Link
+            href={`/calls/${call._id}`}
+            className="text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-1 transition-colors"
+          >
+            View full review
+            <ArrowRight className="w-3 h-3" />
+          </Link>
+          {isAnalyzed && (
             <Button size="sm" variant="ghost" onClick={() => setExpanded(!expanded)}>
               <FileText className="h-4 w-4 mr-2" />
               {expanded ? 'Hide Details' : 'View Details'}
@@ -112,3 +100,4 @@ export function CallHistoryRow({ call, onAnalyzed }: CallHistoryRowProps) {
     </div>
   )
 }
+

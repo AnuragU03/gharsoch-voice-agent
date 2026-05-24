@@ -6,6 +6,8 @@ import { StatStrip } from '@/components/StatStrip'
 import { AppointmentRow } from '@/components/AppointmentRow'
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { Pill } from '@/components/Pill'
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
+import { EditAppointmentDialog } from '@/components/appointments/EditAppointmentDialog'
 import type { SerializedAppointment, AppointmentDetail, AppointmentStripData } from '@/lib/services/appointmentService'
 
 type SelectableLead = { _id: string; name: string; phone: string }
@@ -97,8 +99,54 @@ function CalendarEvent({
   )
 }
 
-function AppointmentDetailDrawer({ detail, open, onClose }: { detail: AppointmentDetail | null; open: boolean; onClose: () => void }) {
+function AppointmentDetailDrawer({ detail, open, onClose, onRefresh }: { detail: AppointmentDetail | null; open: boolean; onClose: () => void; onRefresh: () => void }) {
+  const [showEdit, setShowEdit] = useState(false)
+  const [showCancel, setShowCancel] = useState(false)
+  const [showDelete, setShowDelete] = useState(false)
+  const [pending, setPending] = useState(false)
+
+  const isCancelled = detail?.status === 'cancelled'
+  const isCompleted = detail?.status === 'completed'
+  const isLocked = isCancelled || isCompleted
+
+  const handleCancel = async () => {
+    if (!detail) return
+    setPending(true)
+    try {
+      const res = await fetch('/api/appointments', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ _id: detail._id, status: 'cancelled' }),
+      })
+      const data = await res.json()
+      if (data.success) {
+        onClose()
+        onRefresh()
+      }
+    } catch { /* ignore */ } finally {
+      setPending(false)
+      setShowCancel(false)
+    }
+  }
+
+  const handleDelete = async () => {
+    if (!detail) return
+    setPending(true)
+    try {
+      const res = await fetch(`/api/appointments?id=${detail._id}`, { method: 'DELETE' })
+      const data = await res.json()
+      if (data.success) {
+        onClose()
+        onRefresh()
+      }
+    } catch { /* ignore */ } finally {
+      setPending(false)
+      setShowDelete(false)
+    }
+  }
+
   return (
+    <>
     <Sheet open={open} onOpenChange={onClose}>
       <SheetContent side="right" className="w-[540px] max-w-[92vw] overflow-y-auto border-hairline bg-surface p-0 shadow-elev-2">
         <div className="drawer-head">
@@ -110,7 +158,7 @@ function AppointmentDetailDrawer({ detail, open, onClose }: { detail: Appointmen
               {detail?.scheduled_at ? new Date(detail.scheduled_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : 'Loading…'}
             </div>
           </div>
-          {detail && <Pill variant={detail.status === 'confirmed' ? 'success' : 'idle'}>{detail.status}</Pill>}
+          {detail && <Pill variant={detail.status === 'confirmed' ? 'success' : detail.status === 'cancelled' ? 'failed' : 'idle'}>{detail.status}</Pill>}
         </div>
         {detail && (
           <div className="drawer">
@@ -152,10 +200,73 @@ function AppointmentDetailDrawer({ detail, open, onClose }: { detail: Appointmen
                 </div>
               )) : <div style={{ fontSize: 13, color: 'var(--ink-3)' }}>No related agent runs found.</div>}
             </div>
+
+            {/* Action buttons */}
+            {!isLocked && (
+              <div className="drawer-section" style={{ borderTop: '1px solid var(--hairline)', paddingTop: 16 }}>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button type="button" className="btn ghost sm" onClick={() => setShowEdit(true)}>
+                    ✏️ Reschedule
+                  </button>
+                  <button type="button" className="btn ghost sm" style={{ color: 'var(--amber-600, #d97706)' }} onClick={() => setShowCancel(true)}>
+                    ✕ Cancel
+                  </button>
+                  <button type="button" className="btn ghost sm" style={{ color: 'var(--red, #dc2626)', marginLeft: 'auto' }} onClick={() => setShowDelete(true)}>
+                    🗑 Delete
+                  </button>
+                </div>
+              </div>
+            )}
+            {isLocked && (
+              <div className="drawer-section" style={{ borderTop: '1px solid var(--hairline)', paddingTop: 16 }}>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button type="button" className="btn ghost sm" style={{ color: 'var(--red, #dc2626)', marginLeft: 'auto' }} onClick={() => setShowDelete(true)}>
+                    🗑 Delete
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </SheetContent>
     </Sheet>
+
+    {/* Reschedule dialog */}
+    {detail && showEdit && (
+      <EditAppointmentDialog
+        open={showEdit}
+        appointment={detail}
+        onCancel={() => setShowEdit(false)}
+        onSaved={() => {
+          setShowEdit(false)
+          onClose()
+          onRefresh()
+        }}
+      />
+    )}
+
+    {/* Cancel confirmation */}
+    <ConfirmDialog
+      open={showCancel}
+      onOpenChange={setShowCancel}
+      title="Cancel appointment?"
+      description={`This will cancel the appointment for ${detail?.lead_name || 'this lead'} and remove it from Google Calendar.`}
+      confirmLabel={pending ? 'Cancelling…' : 'Cancel appointment'}
+      isPending={pending}
+      onConfirm={handleCancel}
+    />
+
+    {/* Delete confirmation */}
+    <ConfirmDialog
+      open={showDelete}
+      onOpenChange={setShowDelete}
+      title="Delete appointment?"
+      description="This will permanently delete the appointment. This action cannot be undone."
+      confirmLabel={pending ? 'Deleting…' : 'Delete'}
+      isPending={pending}
+      onConfirm={handleDelete}
+    />
+    </>
   )
 }
 
@@ -396,7 +507,7 @@ export function AppointmentsSection({
         ) : null}
       </section>
 
-      <AppointmentDetailDrawer detail={drawerDetail} open={drawerOpen} onClose={() => setDrawerOpen(false)} />
+      <AppointmentDetailDrawer detail={drawerDetail} open={drawerOpen} onClose={() => setDrawerOpen(false)} onRefresh={() => window.location.reload()} />
       <NewBookingModal open={modalOpen} onClose={() => setModalOpen(false)} leads={leads} properties={properties} />
     </>
   )

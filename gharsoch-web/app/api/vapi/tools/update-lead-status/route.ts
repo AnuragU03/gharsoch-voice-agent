@@ -17,12 +17,23 @@ export async function POST(request: NextRequest) {
       return toolError(payload.toolCallId, errorMsg)
     }
 
-    const { status, reason } = payload.args
+    const new_status = payload.args.new_status || payload.args.status
+    const VALID_STATUSES = ['new', 'contacted', 'hot', 'warm', 'cold', 'not_interested', 'closed', 'lost']
+
+    if (!new_status || !VALID_STATUSES.includes(new_status)) {
+      console.error('[update_lead_status] Invalid or missing new_status:', payload.args)
+      return toolError(
+        payload.toolCallId,
+        `Invalid new_status value: "${new_status}". Must be one of: ${VALID_STATUSES.join(', ')}. Please retry with valid value.`
+      )
+    }
+
+    const { reason } = payload.args
     const client = await clientPromise
     const db = client.db('test')
     
     // Append reason to notes if provided
-    let updateDoc: any = { status, updated_at: new Date() }
+    let updateDoc: any = { status: new_status, updated_at: new Date() }
     
     if (reason) {
       const lead = await db.collection('leads').findOne({ _id: new ObjectId(lead_id) })
@@ -38,7 +49,7 @@ export async function POST(request: NextRequest) {
       { $set: updateDoc }
     )
 
-    const resultString = `Lead status updated to ${status}.`
+    const resultString = `Lead status updated to ${new_status}.`
 
     await recordToolEvent(payload.vapiCallId, {
       tool_name: payload.toolName,

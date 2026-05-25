@@ -17,7 +17,16 @@ export async function POST(request: NextRequest) {
       return toolError(payload.toolCallId, errorMsg)
     }
 
+    const VALID_OUTCOMES = ['appointment_booked', 'callback_requested', 'not_interested_now', 'hard_no', 'dnc_requested', 'no_answer', 'customer_busy_reschedule']
     const { outcome, summary } = payload.args
+    
+    if (!outcome || !VALID_OUTCOMES.includes(outcome)) {
+      console.error('[log_call_outcome] Invalid or missing outcome:', payload.args)
+      return toolError(
+        payload.toolCallId,
+        `Invalid outcome value: "${outcome}". Must be one of: ${VALID_OUTCOMES.join(', ')}. Please retry with valid value.`
+      )
+    }
     const client = await clientPromise
     const db = client.db('test')
     

@@ -3,6 +3,13 @@
  * Handles outbound call triggering via Vapi API using pre-configured assistants.
  */
 
+/** Strip honorific prefixes so the LLM uses a natural first-name tone. */
+function stripHonorifics(name: string): string {
+  return name
+    .replace(/^(Mr\.?|Mrs\.?|Ms\.?|Dr\.?|Shri\.?|Smt\.?|Prof\.?)\s+/i, '')
+    .trim()
+}
+
 interface TriggerCallParams {
   assistantId: string
   customerPhone: string
@@ -99,21 +106,28 @@ export async function triggerOutboundCall(
   }
 
   try {
+    const cleanName = params.customerName ? stripHonorifics(params.customerName) : undefined
+
     const body: Record<string, any> = {
       assistantId: params.assistantId,
       phoneNumberId: VAPI_PHONE_NUMBER_ID,
       customer: {
         number: params.customerPhone,
-        name: params.customerName || undefined,
+        name: cleanName,
       },
     }
 
     // Z13/Z15: inject current datetime so assistant knows real date/time.
     // User-provided metadata can override these if needed (rare).
     const dateTimeVars = buildDateTimeVariables()
+    // Also sanitize customer_name in metadata if present
+    const sanitizedMetadata = { ...(params.metadata || {}) }
+    if (sanitizedMetadata.customer_name) {
+      sanitizedMetadata.customer_name = stripHonorifics(sanitizedMetadata.customer_name)
+    }
     const finalVariableValues = {
       ...dateTimeVars,
-      ...(params.metadata || {}),
+      ...sanitizedMetadata,
     }
 
     // Pass metadata and tools that get injected into the assistant context

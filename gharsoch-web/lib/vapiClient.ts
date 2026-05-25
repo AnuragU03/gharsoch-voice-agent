@@ -236,7 +236,13 @@ export async function triggerCampaignCall(lead: {
 }, campaignContext?: {
   campaign_name?: string
   script_template?: string
-}, propertiesContext?: string, opts?: { logHook?: VapiLogHook }): Promise<VapiCallResponse> {
+}, propertiesContext?: string, matchedProperty?: {
+  title?: string
+  location?: string
+  bhk?: string
+  price_range?: string
+  builder?: string
+}, opts?: { logHook?: VapiLogHook }): Promise<VapiCallResponse> {
   const assistantId = process.env.VAPI_ASSISTANT_OUTBOUND_ID
   if (!assistantId) {
     return { success: false, error: 'VAPI_ASSISTANT_OUTBOUND_ID not configured' }
@@ -256,6 +262,11 @@ export async function triggerCampaignCall(lead: {
       campaign_name: campaignContext?.campaign_name || 'Direct outreach',
       script_template: campaignContext?.script_template || 'General property inquiry',
       premium_properties_context: propertiesContext || 'No specific premium properties listed.',
+      property_title: matchedProperty?.title || 'aapke requirements ke saath match karne wali property',
+      property_location: matchedProperty?.location || '',
+      property_bhk: matchedProperty?.bhk || '',
+      property_price: matchedProperty?.price_range || '',
+      property_builder: matchedProperty?.builder || '',
     },
   }, opts)
 }

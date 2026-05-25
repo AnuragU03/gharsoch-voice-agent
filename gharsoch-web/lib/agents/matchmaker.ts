@@ -271,7 +271,9 @@ Only include pairs with score ≥ 75. If none qualify, return {"matches":[]}.`;
             {
               campaign_name: 'Matchmaker Outbound',
               script_template: `We found a property that closely matches what you're looking for — ${matchedProperty?.title || 'a great option'} in ${matchedProperty?.location || lead.location_pref}. ${match.rationale} Would you like to schedule a visit?`,
-            }
+            },
+            undefined, // propertiesContext
+            matchedProperty // passed to inject specific variables
           ) 
           : { success: false, error: 'IMMEDIATE_CALL_AFTER_MATCH=false' };
 

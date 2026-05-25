@@ -212,9 +212,9 @@ export async function runAgent<TInput extends Record<string, any>, TOutput>(opts
         await agentLogger.logAgentAction(runId, 'vapi_result', 'triggerOutboundCall result', undefined, res as Record<string, any>)
         return res
       },
-      triggerCampaignCall: async (lead, campaignContext, propertiesContext) => {
+      triggerCampaignCall: async (lead, campaignContext, propertiesContext, matchedProperty) => {
         await agentLogger.logAgentAction(runId, 'vapi', 'triggerCampaignCall', { phone: lead.phone })
-        const res = await triggerCampaignCall(lead, campaignContext, propertiesContext)
+        const res = await triggerCampaignCall(lead, campaignContext, propertiesContext, matchedProperty)
         await agentLogger.logAgentAction(runId, 'vapi_result', 'triggerCampaignCall result', undefined, res as Record<string, any>)
         return res
       },

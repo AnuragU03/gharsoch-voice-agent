@@ -16,8 +16,9 @@ export async function POST(request: NextRequest) {
       await recordToolEvent(payload.vapiCallId, { tool_name: payload.toolName, success: false, result_summary: errorMsg })
       return toolError(payload.toolCallId, errorMsg)
     }
-
     const new_status = payload.args.new_status || payload.args.status
+    console.log('[update_lead_status DEBUG] Full args received:', JSON.stringify(payload.args, null, 2))
+    
     const VALID_STATUSES = ['new', 'contacted', 'hot', 'warm', 'cold', 'not_interested', 'closed', 'lost']
 
     if (!new_status || !VALID_STATUSES.includes(new_status)) {
@@ -39,7 +40,7 @@ export async function POST(request: NextRequest) {
       const lead = await db.collection('leads').findOne({ _id: new ObjectId(lead_id) })
       if (lead) {
         const timestamp = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })
-        const newNote = `[${timestamp}] Status updated to ${status} via Voice Assistant. Reason: ${reason}`
+        const newNote = `[${timestamp}] Status updated to ${new_status} via Voice Assistant. Reason: ${reason}`
         updateDoc.notes = lead.notes ? `${lead.notes}\n${newNote}` : newNote
       }
     }

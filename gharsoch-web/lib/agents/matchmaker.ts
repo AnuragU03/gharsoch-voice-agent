@@ -38,11 +38,10 @@ export async function runMatchmaker(leadId?: string): Promise<any> {
       const rawLeads = await ctx.db.findMany('leads', leadQuery);
       
       const unmatchedLeads = [];
-      const execCol = await ctx.db.getCollection('agent_execution_logs');
 
       for (const lead of rawLeads as any[]) {
         if (lead.matchmaker_skip_until && new Date(lead.matchmaker_skip_until) > new Date()) {
-          await execCol.insertOne({
+          await ctx.db.insertOne('agent_execution_logs', {
             agent_name: 'matchmaker_skipped',
             lead_id: lead._id,
             reason: 'reengager_recently_fired',

@@ -96,6 +96,14 @@ export async function runClientLeadConverter(clientId: string): Promise<{ runId:
       await ctx.db.updateOne('clients', { _id: client._id }, { $set: { conversion_status: 'converted', lead_id: leadId, lead_score: parsed.score, updated_at: new Date() } })
       await ctx.act('lead_created', 'Lead qualified and created', { lead_id: leadId.toString(), client_id: clientId, score: parsed.score })
 
+      console.log(`[clientLeadConverter] Converted client ${client._id} → lead ${leadId}`)
+      console.log(`[clientLeadConverter] Score: ${parsed.score}, has_visit_history: ${!!client.last_visit_type}`)
+      
+      if (client.last_visit_type) {
+        console.log(`[clientLeadConverter] Re-engager will auto-fire via leadService.create() hook`)
+        console.log(`[clientLeadConverter] Matchmaker will skip for 4hrs due to reengage gate`)
+      }
+
       await ctx.think('result_analysis', `Converted client ${client.name} → lead ${leadId} with score ${parsed.score}. Matchmaker will be triggered separately by the route.`)
 
       return { 

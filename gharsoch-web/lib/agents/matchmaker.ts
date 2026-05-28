@@ -35,7 +35,24 @@ export async function runMatchmaker(leadId?: string): Promise<any> {
         leadQuery._id = new ObjectId(leadId);
       }
 
-      const unmatchedLeads = await ctx.db.findMany('leads', leadQuery);
+      const rawLeads = await ctx.db.findMany('leads', leadQuery);
+      
+      const unmatchedLeads = [];
+      const execCol = await ctx.db.getCollection('agent_execution_logs');
+
+      for (const lead of rawLeads as any[]) {
+        if (lead.matchmaker_skip_until && new Date(lead.matchmaker_skip_until) > new Date()) {
+          await execCol.insertOne({
+            agent_name: 'matchmaker_skipped',
+            lead_id: lead._id,
+            reason: 'reengager_recently_fired',
+            metadata: { reengage_fired_at: lead.reengage_fired_at },
+            created_at: new Date(),
+          });
+        } else {
+          unmatchedLeads.push(lead);
+        }
+      }
       const availableProperties = await ctx.db.findMany('properties', {
         is_deleted: { $ne: true },
         status: 'available',

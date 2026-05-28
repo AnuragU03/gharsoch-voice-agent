@@ -168,10 +168,17 @@ export async function checkAndFireReengage(leadId: string): Promise<ReengageResu
         updated_at: new Date(),
       })
 
-      // Stamp last_contacted_at
+      // Stamp last_contacted_at and gate matchmaker
       await leadsCol.updateOne(
         { _id: lead._id },
-        { $set: { last_contacted_at: new Date(), updated_at: new Date() } }
+        { 
+          $set: { 
+            last_contacted_at: new Date(), 
+            updated_at: new Date(),
+            matchmaker_skip_until: new Date(Date.now() + 4 * 60 * 60 * 1000), // 4 hours
+            reengage_fired_at: new Date()
+          } 
+        }
       )
     }
 

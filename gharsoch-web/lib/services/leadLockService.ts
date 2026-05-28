@@ -28,8 +28,11 @@ export async function tryAcquireLeadLock(
 
     if (existingLock && existingLock.expires_at > now) {
       const existingPriority = CRON_PRIORITY[existingLock.acquired_by] || CRON_PRIORITY['default']
-      if (priority <= existingPriority) {
-        // Cannot supersede
+      const lockAgeMinutes = (now.getTime() - existingLock.acquired_at.getTime()) / 60000
+
+      // Cannot supersede if priority is lower/equal, OR if the existing lock is less than 5 mins old
+      // (unless the new acquirer is a human manual broker, who can override immediately)
+      if (priority <= existingPriority || (acquirer !== 'manual_broker' && lockAgeMinutes < 5)) {
         return false
       }
     }

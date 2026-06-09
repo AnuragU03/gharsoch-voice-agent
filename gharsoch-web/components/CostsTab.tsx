@@ -70,9 +70,9 @@ export function CostsTab() {
             )}
           </div>
 
-          {/* Vapi minutes cost */}
+          {/* Voice minutes cost */}
           <div className="p-4 border rounded-[12px] bg-slate-50 dark:bg-slate-900">
-            <div className="text-sm font-semibold mb-1">Vapi Minutes Cost</div>
+            <div className="text-sm font-semibold mb-1">Voice Minutes Cost</div>
             <div className="text-2xl font-bold">{formatCurrency(data.vapiCost)}</div>
           </div>
 

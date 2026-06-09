@@ -36,7 +36,7 @@ export function CallLogsSection({ calls, strip }: { calls: SerializedCall[]; str
     { label: 'Avg duration', value: strip.avgDuration },
     { label: 'Booked', value: String(strip.booked) },
     { label: 'DNC marked', value: String(strip.dncMarked) },
-    { label: 'Vapi minutes', value: String(strip.vapiMinutes) },
+    { label: 'Voice minutes', value: String(strip.vapiMinutes) },
   ]
 
   const filters: { key: FilterType; label: string }[] = [

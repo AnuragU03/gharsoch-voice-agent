@@ -104,7 +104,7 @@ export function SystemMap({
           <div className="grid gap-3 md:grid-cols-2">
             <FlowNode
               title="Trigger"
-              description="Cron jobs, event hooks, and Vapi tool calls enter the runtime here."
+              description="Cron jobs, event hooks, and voice tool calls enter the runtime here."
               icon={Activity}
               tone="border-hairline bg-surface text-ink shadow-[0_8px_24px_rgba(15,23,42,0.04)]"
             />
@@ -157,7 +157,7 @@ export function SystemMap({
         <div className="flex flex-col items-stretch gap-3 lg:flex-row lg:items-center">
           <FlowNode
             title="Plugin layer"
-            description="OpenAI, Vapi, Mongo, and the knowledge base provide execution context."
+            description="OpenAI, Voice, Mongo, and the knowledge base provide execution context."
             icon={Workflow}
             tone="border-hairline bg-surface text-ink shadow-[0_8px_24px_rgba(15,23,42,0.04)]"
           />

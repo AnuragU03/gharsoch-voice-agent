@@ -278,7 +278,7 @@ export function SettingsSection({ config }: { config: SystemConfig }) {
     {
       key: 'auto_call_hot_leads',
       label: 'Auto-call hot leads',
-      description: 'Immediately initiate a Vapi call for leads scored "hot" by the matchmaker.',
+      description: 'Immediately initiate a voice call for leads scored "hot" by the matchmaker.',
     },
     {
       key: 'reasoning_summaries_enabled',

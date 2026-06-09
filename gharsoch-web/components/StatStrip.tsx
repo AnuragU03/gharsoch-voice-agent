@@ -53,7 +53,7 @@ function buildCells(health: HealthStripData, summaries?: AgentDashboardSummary[]
       breakdownNote: 'Per-agent token tracking coming in v2',
     },
     {
-      label: 'Vapi minutes',
+      label: 'Voice minutes',
       value: formatNumber(health.vapiMinutes),
       delta: 'Call duration recorded in logs',
       breakdownNote: 'Per-agent minute tracking coming in v2',

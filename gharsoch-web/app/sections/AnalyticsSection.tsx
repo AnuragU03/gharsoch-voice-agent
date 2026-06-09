@@ -33,7 +33,7 @@ const FUNNEL_ITEMS: Array<{ key: keyof AnalyticsFunnel; label: string }> = [
   { key: 'clients', label: 'Clients / Enquiries' },
   { key: 'converted_to_lead', label: 'Converted to Lead' },
   { key: 'matched_to_property', label: 'Matched to Property' },
-  { key: 'vapi_call_connected', label: 'Vapi Call Connected' },
+  { key: 'vapi_call_connected', label: 'Voice Call Connected' },
   { key: 'site_visit_booked', label: 'Site Visit Booked' },
 ]
 

@@ -3,17 +3,23 @@ import { getCollection } from '@/lib/mongodb'
 import type { SerializedLead } from './leadService'
 import type { SerializedAppointment } from './appointmentService'
 import type { SerializedUser } from './userService'
-import type { WhatsappLog, WhatsappMode, WhatsappMessageType, WhatsappDeliveryStatus } from '@/models/WhatsappLog'
+import type { WhatsappLog, WhatsappMode, WhatsappMessageType, WhatsappDeliveryStatus, WhatsappLanguage } from '@/models/WhatsappLog'
 import twilio from 'twilio'
 
 export interface SendWhatsappInput {
   lead_id: string
   broker_id: string
   call_id?: string
+  appointment_id?: string
+  voice_call_id?: string
   message_type: WhatsappMessageType
   message_text: string
-  language: 'en' | 'hi' | 'hinglish'
+  language: WhatsappLanguage
   to_phone: string
+  /** Dedup guard — if a non-failed log with this key exists, the send is skipped. */
+  idempotency_key?: string
+  /** Bypass the DNC gate for transactional/compliance messages the customer requested. */
+  skip_dnc_check?: boolean
 }
 
 export interface SendWhatsappResult {
@@ -22,12 +28,68 @@ export interface SendWhatsappResult {
   delivery_status: WhatsappDeliveryStatus
   twilio_sid?: string
   error?: string
+  /** True when the send was skipped because an identical message already went out. */
+  deduped?: boolean
 }
+
+/**
+ * Message types that are transactional (customer initiated/agreed) and therefore
+ * still allowed to a DNC-flagged lead. Everything else is treated as promotional
+ * outreach and is suppressed for DNC leads.
+ */
+const TRANSACTIONAL_TYPES = new Set<WhatsappMessageType>(['appointment_confirmation', 'reschedule', 'callback_ack'])
 
 export const whatsappService = {
   async sendWhatsapp(input: SendWhatsappInput): Promise<SendWhatsappResult> {
     const mode = (process.env.WHATSAPP_MODE as WhatsappMode) || 'dry_run'
     const logsCol = await getCollection('whatsapp_log')
+
+    // ── 1. Idempotency: never send the same message twice ─────────────────────
+    if (input.idempotency_key) {
+      const existing = await logsCol.findOne({
+        idempotency_key: input.idempotency_key,
+        delivery_status: { $nin: ['sandbox_failed', 'production_failed', 'dnc_skipped'] },
+      })
+      if (existing) {
+        return {
+          ok: true,
+          log_id: existing._id.toString(),
+          delivery_status: existing.delivery_status as WhatsappDeliveryStatus,
+          deduped: true,
+        }
+      }
+    }
+
+    // ── 2. DNC compliance: suppress promotional outreach to DNC leads ─────────
+    if (!input.skip_dnc_check && !TRANSACTIONAL_TYPES.has(input.message_type)) {
+      try {
+        const leads = await getCollection('leads')
+        const lead = await leads.findOne({ _id: new ObjectId(input.lead_id) })
+        if (lead && (lead.dnd_status || lead.dnc_flag)) {
+          const skipLog: WhatsappLog = {
+            lead_id: new ObjectId(input.lead_id),
+            broker_id: input.broker_id,
+            call_id: input.call_id ? new ObjectId(input.call_id) : null,
+            appointment_id: input.appointment_id ? new ObjectId(input.appointment_id) : null,
+            voice_call_id: input.voice_call_id || null,
+            idempotency_key: input.idempotency_key || null,
+            message_type: input.message_type,
+            message_text: input.message_text,
+            language: input.language,
+            mode_used: mode,
+            delivery_status: 'dnc_skipped',
+            error: 'dnc_blocked',
+            is_deleted: false,
+            created_at: new Date(),
+          }
+          const skipRes = await logsCol.insertOne(skipLog)
+          return { ok: false, log_id: skipRes.insertedId.toString(), delivery_status: 'dnc_skipped', error: 'dnc_blocked' }
+        }
+      } catch (err) {
+        // DNC lookup failure must not block a legitimate send — log and continue.
+        console.error('[whatsappService] DNC check failed (allowing send):', (err as Error).message)
+      }
+    }
 
     let delivery_status: WhatsappDeliveryStatus = 'dry_run'
     let twilio_sid: string | undefined
@@ -70,6 +132,9 @@ export const whatsappService = {
       lead_id: new ObjectId(input.lead_id),
       broker_id: input.broker_id,
       call_id: input.call_id ? new ObjectId(input.call_id) : null,
+      appointment_id: input.appointment_id ? new ObjectId(input.appointment_id) : null,
+      voice_call_id: input.voice_call_id || null,
+      idempotency_key: input.idempotency_key || null,
       message_type: input.message_type,
       message_text: input.message_text,
       language: input.language,
@@ -93,34 +158,39 @@ export const whatsappService = {
     }
   },
 
-  renderAppointmentConfirmation(lead: SerializedLead, appointment: SerializedAppointment, broker: SerializedUser, lang: 'en' | 'hi' | 'hinglish' = 'en'): string {
+  renderAppointmentConfirmation(lead: SerializedLead, appointment: SerializedAppointment, broker: SerializedUser, lang: WhatsappLanguage = 'en'): string {
     const time = new Date(appointment.scheduled_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', hour12: true })
     const date = new Date(appointment.scheduled_at).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', month: 'short', day: 'numeric' })
     const property = appointment.property_title || lead.property_type || 'the property'
+    const location = (appointment as any).property_location || ''
     const brokerName = broker.name || 'Your Agent'
-    
+
+    if (lang === 'marathi_hinglish') {
+      return `Namaskar ${lead.name},\n\nTumchi site visit confirm zali aahe.\n📍 Project: ${property}\n📅 Date: ${date}\n🕒 Time: ${time}${location ? `\n🗺️ Location: ${location}` : ''}\n\n${brokerName} tumhala guide kartil.\nKahi question asel tar yach WhatsApp var reply kara.\n\n- GharSoch Team`
+    }
+
     if (lang === 'hi' || lang === 'hinglish') {
       return `Namaste ${lead.name},\n\nAapki appointment ${property} ke liye confirm ho gayi hai.\n📅 Date: ${date}\n🕒 Time: ${time}\n\nAgent ${brokerName} aapse connect karenge.\n\nThank you,\nGharSoch Team`
     }
-    
+
     return `Hi ${lead.name},\n\nYour appointment for ${property} is confirmed.\n📅 Date: ${date}\n🕒 Time: ${time}\n\n${brokerName} will be assisting you.\n\nThanks,\nGharSoch Team`
   },
 
-  renderPostCallFollowup(lead: SerializedLead, broker: SerializedUser, context?: string, lang: 'en' | 'hi' | 'hinglish' = 'en'): string {
+  renderPostCallFollowup(lead: SerializedLead, broker: SerializedUser, context?: string, lang: WhatsappLanguage = 'en'): string {
     const brokerName = broker.name || 'Your Agent'
-    
-    if (lang === 'hi' || lang === 'hinglish') {
+
+    if (lang === 'hi' || lang === 'hinglish' || lang === 'marathi_hinglish') {
       return `Namaste ${lead.name},\n\nBaat karke acha laga. ${context ? context + '\n\n' : ''}Agar koi sawal ho toh is number par reply karein.\n\nRegards,\n${brokerName}`
     }
 
     return `Hi ${lead.name},\n\nGreat speaking with you. ${context ? context + '\n\n' : ''}Feel free to reply here if you have any questions.\n\nBest,\n${brokerName}`
   },
 
-  renderReschedule(lead: SerializedLead, oldAppt: SerializedAppointment, newAppt: SerializedAppointment, lang: 'en' | 'hi' | 'hinglish' = 'en'): string {
+  renderReschedule(lead: SerializedLead, oldAppt: SerializedAppointment, newAppt: SerializedAppointment, lang: WhatsappLanguage = 'en'): string {
     const newTime = new Date(newAppt.scheduled_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', hour12: true })
     const newDate = new Date(newAppt.scheduled_at).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', month: 'short', day: 'numeric' })
-    
-    if (lang === 'hi' || lang === 'hinglish') {
+
+    if (lang === 'hi' || lang === 'hinglish' || lang === 'marathi_hinglish') {
       return `Namaste ${lead.name},\n\nAapki appointment reschedule ho gayi hai.\nNayi details:\n📅 Date: ${newDate}\n🕒 Time: ${newTime}\n\nMilte hain!\nGharSoch Team`
     }
 
@@ -139,7 +209,7 @@ export const whatsappService = {
     appointmentTimeHuman: string
     brokerName: string
     brokerPhone: string
-  }, lang: 'en' | 'hi' | 'hinglish' = 'hinglish'): string {
+  }, lang: WhatsappLanguage = 'hinglish'): string {
     const { customerName, visitType, lastVisitProperty, propertyLocation, appointmentDateHuman, appointmentTimeHuman, brokerName, brokerPhone } = params
 
     if (visitType === 'office_walkin') {

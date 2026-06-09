@@ -88,10 +88,11 @@ function parseDateTime(args: Record<string, any>): Date | null {
   return null
 }
 
-function normalizeLanguage(value: any): 'en' | 'hi' | 'hinglish' {
+function normalizeLanguage(value: any): 'en' | 'hi' | 'hinglish' | 'marathi_hinglish' {
   const lang = String(value || '').toLowerCase()
   if (lang === 'hi' || lang === 'hindi') return 'hi'
   if (lang === 'en' || lang === 'english') return 'en'
+  if (lang === 'mr' || lang === 'marathi' || lang === 'marathi_hinglish') return 'marathi_hinglish'
   return 'hinglish'
 }
 
@@ -162,14 +163,19 @@ async function bookAppointment(payload: VoiceToolPayload) {
     const serializedBroker = { ...broker, _id: String(broker._id) } as any
     const lang = normalizeLanguage(lead.preferred_language)
     const messageText = whatsappService.renderAppointmentConfirmation(lead as any, appointment as any, serializedBroker, lang)
+    const apptId = String(appointment._id)
+    const scheduledIso = new Date(appointment.scheduled_at as any).toISOString()
     await whatsappService.sendWhatsapp({
       lead_id,
       broker_id: String(broker_id || ''),
       call_id: call_doc_id || undefined,
+      appointment_id: apptId,
       message_type: 'appointment_confirmation',
       message_text: messageText,
       language: lang,
       to_phone: lead.phone,
+      // Send the confirmation for a given appointment+time at most once.
+      idempotency_key: `appointment_confirmation:${apptId}:${scheduledIso}`,
     })
   }
 

@@ -16,6 +16,7 @@ import { runMatchmaker, runMatchmakerForLead } from '@/lib/agents/matchmaker'
 import { runCampaignConductor } from '@/lib/agents/campaignConductor'
 import { runPriceDropNegotiator } from '@/lib/agents/priceDropNegotiator'
 import { runClientLeadConverter } from '@/lib/agents/clientLeadConverter'
+import { runAppointmentGuardian } from '@/lib/agents/appointmentGuardian'
 import { checkAndFireReengage } from '@/lib/services/reengagerService'
 
 /** Business events the orchestrator can route to agents. */
@@ -98,9 +99,7 @@ export const FLEET: Record<string, FleetAgentDef> = {
     priority: 90,
     triggers: ['cron:daily_09_IST', 'manual'],
     cronJob: 'reminders',
-    // PENDING: logic lives inline in app/api/cron/reminders/route.ts — extract a
-    // runAppointmentGuardian() runner so the orchestrator can invoke it directly.
-    run: null,
+    run: () => runAppointmentGuardian(),
   },
 
   follow_up_agent: {

@@ -1,10 +1,11 @@
 import clientPromise from '@/lib/mongodb'
 import type { Appointment } from '@/models/Appointment'
 import { ObjectId } from 'mongodb'
-import { createCalendarEvent } from '@/lib/services/googleCalendarService'
+import { createCalendarEvent, checkBrokerAvailability } from '@/lib/services/googleCalendarService'
 import { whatsappService, resolveWhatsappLanguage } from '@/lib/services/whatsappService'
 import {
   appointmentPolicyService,
+  AppointmentConflictError,
   DEFAULT_APPOINTMENT_BUFFER_MINUTES,
   DEFAULT_APPOINTMENT_DURATION_MINUTES,
 } from '@/lib/services/appointmentPolicyService'
@@ -285,6 +286,26 @@ export const appointmentService = {
       durationMinutes: window.durationMinutes,
       bufferMinutes: window.bufferMinutes,
     })
+
+    // Secondary guard: respect the broker's real Google Calendar (catches external
+    // events the app didn't create). Fail-open — see checkBrokerAvailability.
+    if (brokerId) {
+      const fb = await checkBrokerAvailability(String(brokerId), window.start.toISOString(), window.endsAt.toISOString())
+      if (fb.ok && fb.busy) {
+        const alternatives = await appointmentPolicyService.suggestAlternatives({
+          brokerId,
+          scheduledAt: window.start,
+          durationMinutes: window.durationMinutes,
+          bufferMinutes: window.bufferMinutes,
+          count: 3,
+        })
+        throw new AppointmentConflictError(
+          "Requested slot is busy on the broker's Google Calendar.",
+          [],
+          alternatives
+        )
+      }
+    }
 
     const document: Omit<Appointment, '_id'> = {
       lead_id: input.lead_id,

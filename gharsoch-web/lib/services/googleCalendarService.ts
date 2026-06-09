@@ -44,6 +44,31 @@ async function getCalendarId(broker_id: string): Promise<string> {
   return broker?.google_calendar_id || 'primary'
 }
 
+/**
+ * Secondary overbooking guard: query the broker's real Google Calendar freebusy
+ * for [start, end). Returns busy=true if the slot overlaps an existing event —
+ * including events created outside GharSoch. FAIL-OPEN: if Google is unreachable
+ * or unauthenticated, returns busy=false so a transient outage never blocks a
+ * legitimate booking (the Mongo-level conflict check still applies).
+ */
+export async function checkBrokerAvailability(
+  broker_id: string,
+  startIso: string,
+  endIso: string
+): Promise<{ ok: boolean; busy: boolean; error?: string }> {
+  try {
+    const calendarId = await getCalendarId(broker_id)
+    const response = await calendar.freebusy.query({
+      requestBody: { timeMin: startIso, timeMax: endIso, items: [{ id: calendarId }] },
+    })
+    const busySlots = response.data.calendars?.[calendarId]?.busy || []
+    return { ok: true, busy: busySlots.length > 0 }
+  } catch (err: any) {
+    console.error('[GoogleCal] freebusy check failed (allowing booking):', err.message)
+    return { ok: false, busy: false, error: err.message }
+  }
+}
+
 export async function createCalendarEvent(broker_id: string, input: CalendarEventInput): Promise<CalendarEventResult> {
   try {
     console.log('[GoogleCal] createCalendarEvent called. broker_id:', broker_id, 'lead:', input.lead_name, 'scheduled_at:', input.scheduled_at)

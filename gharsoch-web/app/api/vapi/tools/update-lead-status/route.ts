@@ -31,7 +31,7 @@ export async function POST(request: NextRequest) {
 
     const { reason } = payload.args
     const client = await clientPromise
-    const db = client.db('test')
+    const db = client.db(process.env.MONGODB_DB || 'test')
     
     // Append reason to notes if provided
     let updateDoc: any = { status: new_status, updated_at: new Date() }

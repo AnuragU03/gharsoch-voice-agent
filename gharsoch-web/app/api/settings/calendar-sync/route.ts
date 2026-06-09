@@ -8,7 +8,7 @@ export async function GET() {
   const brokerId = session.user.id
 
   const client = await clientPromise
-  const db = client.db('test')
+  const db = client.db(process.env.MONGODB_DB || 'test')
 
   const lastSync = await db.collection('appointments').findOne(
     { broker_id: brokerId, calendar_event_id: { $exists: true, $ne: null }, is_deleted: { $ne: true } },
@@ -38,7 +38,7 @@ export async function PATCH(request: NextRequest) {
   }
 
   const client = await clientPromise
-  const db = client.db('test')
+  const db = client.db(process.env.MONGODB_DB || 'test')
 
   await db.collection('users').updateOne(
     { _id: new ObjectId(brokerId) },

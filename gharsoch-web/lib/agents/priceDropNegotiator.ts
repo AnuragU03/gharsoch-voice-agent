@@ -115,7 +115,7 @@ export async function runPriceDropNegotiator(input: PriceDropInput) {
           continue
         }
 
-        const result = await ctx.vapi.triggerCampaignCall(
+        const result = await ctx.voice.triggerCampaignCall(
           {
             phone: lead.phone,
             name: lead.name,
@@ -131,23 +131,26 @@ export async function runPriceDropNegotiator(input: PriceDropInput) {
         )
 
         if (result.success) {
-          await ctx.db.insertOne('calls', {
-            lead_id: leadId,
-            lead_name: lead.name,
-            lead_phone: lead.phone,
-            agent_name: 'The Price Drop Negotiator',
-            agent_id: process.env.VAPI_ASSISTANT_OUTBOUND_ID || 'system',
-            campaign_id: `price-drop-${property_id}`,
-            direction: 'outbound',
-            call_type: 'negotiation',
-            duration: 0,
-            disposition: 'queued',
-            call_outcome: 'pending',
-            vapi_call_id: result.callId,
-            property_id,
-            new_price_lakhs: priceForMessage,
-            created_at: new Date(),
-          })
+          await ctx.db.updateOne(
+            'calls',
+            { voice_call_id: result.voiceCallId || result.callId },
+            {
+              $set: {
+                lead_id: leadId,
+                lead_name: lead.name,
+                lead_phone: lead.phone,
+                agent_name: 'The Price Drop Negotiator',
+                agent_id: 'price_drop_negotiator',
+                campaign_id: `price-drop-${property_id}`,
+                call_type: 'negotiation',
+                disposition: 'queued',
+                call_outcome: 'pending',
+                property_id,
+                new_price_lakhs: priceForMessage,
+                updated_at: new Date(),
+              },
+            }
+          )
 
           await ctx.db.updateOne(
             'leads',
@@ -166,15 +169,15 @@ export async function runPriceDropNegotiator(input: PriceDropInput) {
 
           await ctx.act('negotiation_call_triggered', `Price-drop call queued for ${lead.name} re: ${property.title}`, {
             parameters: { lead_id: leadId, property_id, new_price_lakhs: priceForMessage },
-            result: { vapi_call_id: result.callId },
+            result: { voice_call_id: result.voiceCallId || result.callId, room_name: result.roomName },
           })
 
-          lead_details.push({ lead_id: leadId, lead_name: lead.name, status: 'called', vapi_call_id: result.callId })
+          lead_details.push({ lead_id: leadId, lead_name: lead.name, status: 'called', voice_call_id: result.voiceCallId || result.callId, room_name: result.roomName })
           triggeredCount += 1
         } else {
-          await ctx.act('negotiation_call_failed', `Vapi call failed for ${lead.name}`, {
+          await ctx.act('negotiation_call_failed', `Voice call failed for ${lead.name}`, {
             parameters: { lead_id: leadId },
-            error: result.error || 'vapi_error',
+            error: result.error || 'voice_error',
           })
           lead_details.push({ lead_id: leadId, lead_name: lead.name, status: 'failed', error: result.error })
         }

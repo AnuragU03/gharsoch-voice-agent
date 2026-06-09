@@ -25,7 +25,7 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
     
     if (body.source === 'manual_broker_override') {
       const client = await clientPromise
-      const db = client.db('test')
+      const db = client.db(process.env.MONGODB_DB || 'test')
       const call = await db.collection('calls').findOne({ _id: new ObjectId(id) })
       
       if (call) {

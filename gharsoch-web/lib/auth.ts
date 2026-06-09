@@ -9,7 +9,7 @@
  *   authConfig      — base config (imported by middleware without DB deps)
  *
  * Design decisions (from Phase 11 design doc):
- *   - JWT strategy: zero extra Cosmos RU per request; role/status embedded in token
+ *   - JWT strategy: zero extra DB queries per request; role/status embedded in token
  *   - No MongoDB adapter for session storage: user lifecycle managed manually in signIn callback
  *   - DB revalidation on every jwt() call (token refresh window handles stale state)
  *   - Hardcoded admin bootstrap: BOOTSTRAP_ADMIN_EMAIL env var → role='admin', status='active' on first login
@@ -86,8 +86,11 @@ export const authConfig: NextAuthConfig = {
 
         return true
       } catch (err) {
-        console.error('[auth] signIn DB error:', err)
-        return false
+        console.error('[auth] signIn DB error (allowing login, jwt() will retry):', err)
+        // Allow sign-in even if DB is temporarily unreachable — the jwt() callback
+        // will retry DB access and populate role/status when it can connect.
+        // Returning false here would show AccessDenied which locks the user out entirely.
+        return true
       }
     },
 

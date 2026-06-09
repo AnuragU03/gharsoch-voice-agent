@@ -1,5 +1,5 @@
 // DEV ONLY — never run in production against live data
-// Run this ONCE to initialize the agent_logs collection in Cosmos DB
+// Run this ONCE to initialize collections in MongoDB
 // Usage: node scripts/init_collections.js
 
 const { MongoClient } = require('mongodb')
@@ -18,7 +18,7 @@ async function initCollections() {
   const client = new MongoClient(uri)
   try {
     await client.connect()
-    console.log('✅ Connected to Cosmos DB')
+    console.log('✅ Connected to MongoDB')
 
     const db = client.db()
     const collections = (await db.listCollections().toArray()).map(c => c.name)

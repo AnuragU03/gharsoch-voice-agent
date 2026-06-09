@@ -11,7 +11,11 @@ export interface Appointment {
   property_id: string
   agent_id: string
   scheduled_at: Date
+  ends_at?: Date
+  duration_minutes?: number
+  buffer_minutes?: number
   status: string
+  is_deleted?: boolean
   reminder_sent: boolean
   notes: string
   lead_name: string
@@ -34,6 +38,10 @@ export interface Appointment {
   source_action_item_id?: ObjectId | string | null
   /** Vapi call_id of the reminder call (existing in some docs, made canonical) */
   reminder_call_id?: string | null
+  /** Source path that created the appointment, e.g. manual, voice_tool, cron */
+  booking_source?: string | null
+  /** Temporary hold consumed to create this appointment, if any */
+  hold_id?: string | null
 }
 
 export const DEFAULT_APPOINTMENT: Omit<Appointment, '_id'> = {
@@ -41,6 +49,9 @@ export const DEFAULT_APPOINTMENT: Omit<Appointment, '_id'> = {
   property_id: '',
   agent_id: '',
   scheduled_at: new Date(),
+  ends_at: new Date(Date.now() + 60 * 60 * 1000),
+  duration_minutes: 60,
+  buffer_minutes: 15,
   status: 'scheduled',
   reminder_sent: false,
   notes: '',
@@ -57,4 +68,6 @@ export const DEFAULT_APPOINTMENT: Omit<Appointment, '_id'> = {
   calendar_provider: null,
   source_action_item_id: null,
   reminder_call_id: null,
+  booking_source: null,
+  hold_id: null,
 }

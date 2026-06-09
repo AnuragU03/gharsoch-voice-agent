@@ -7,7 +7,7 @@ export const availabilityService = {
    */
   async getAvailabilityString(brokerId: string, preferredDay?: string): Promise<string> {
     const client = await clientPromise
-    const db = client.db('test')
+    const db = client.db(process.env.MONGODB_DB || 'test')
     
     // Find a broker user for this brokerage_id. In GharSoch, brokerId is usually brokerage_id
     // but sometimes it can be the user's ObjectId. We check both.

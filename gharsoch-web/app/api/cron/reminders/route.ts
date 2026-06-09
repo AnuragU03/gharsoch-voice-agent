@@ -29,7 +29,7 @@ function formatTimeIST(d: Date): string {
  * POST /api/cron/reminders
  * The Appointment Guardian — daily 09:00 IST
  * Finds appointments in the next 24 h with reminder_sent=false, triggers
- * the Vapi reminder assistant, then marks reminder_sent=true.
+ * the voice reminder agent, then marks reminder_sent=true.
  * Also performs Google Calendar sync reconciliation for the next 14 days.
  */
 
@@ -203,8 +203,8 @@ export async function POST(request: NextRequest) {
             continue  // skip to next lead in the loop
           }
 
-          // Trigger reminder call through ctx.vapi (auto-logged)
-          const result = await ctx.vapi.triggerReminderCall({
+          // Trigger reminder call through ctx.voice (auto-logged)
+          const result = await ctx.voice.triggerReminderCall({
             phone: lead.phone,
             name: lead.name,
             variables: {
@@ -220,43 +220,45 @@ export async function POST(request: NextRequest) {
           if (result.success) {
             // Mark reminder sent
             await ctx.db.updateOne('appointments', { _id: appt._id }, {
-              $set: { reminder_sent: true, reminder_call_id: result.callId, updated_at: new Date() },
+              $set: { reminder_sent: true, reminder_call_id: result.voiceCallId || result.callId, updated_at: new Date() },
             })
 
-            // Log the call record
-            await ctx.db.insertOne('calls', {
-              lead_id: String(lead._id),
-              lead_name: lead.name,
-              lead_phone: lead.phone,
-              agent_name: 'The Appointment Guardian',
-              agent_id: process.env.VAPI_ASSISTANT_REMINDER_ID || 'system',
-              campaign_id: 'auto-reminders',
-              direction: 'outbound',
-              call_type: 'appointment_reminder',
-              duration: 0,
-              disposition: 'queued',
-              call_outcome: 'pending',
-              vapi_call_id: result.callId,
-              appointment_id: String(appt._id),
-              created_at: new Date(),
-            })
+            await ctx.db.updateOne(
+              'calls',
+              { voice_call_id: result.voiceCallId || result.callId },
+              {
+                $set: {
+                  lead_id: String(lead._id),
+                  lead_name: lead.name,
+                  lead_phone: lead.phone,
+                  agent_name: 'The Appointment Guardian',
+                  agent_id: 'appointment_guardian',
+                  campaign_id: 'auto-reminders',
+                  call_type: 'appointment_reminder',
+                  disposition: 'queued',
+                  call_outcome: 'pending',
+                  appointment_id: String(appt._id),
+                  updated_at: new Date(),
+                },
+              }
+            )
 
             await ctx.act('reminder_call_triggered', `Reminder call queued for ${lead.name} re: ${property.title}`, {
               parameters: { lead_id: String(lead._id), appt_id: String(appt._id) },
-              result: { vapi_call_id: result.callId, call_triggered: true },
+              result: { voice_call_id: result.voiceCallId || result.callId, room_name: result.roomName, call_triggered: true },
             })
 
-            call_details.push({ appt_id: String(appt._id), lead_name: lead.name, status: 'triggered', vapi_call_id: result.callId })
+            call_details.push({ appt_id: String(appt._id), lead_name: lead.name, status: 'triggered', voice_call_id: result.voiceCallId || result.callId, room_name: result.roomName })
             triggeredCount++
           } else {
-            await ctx.act('reminder_call_failed', `Vapi call failed for ${lead.name}`, {
+            await ctx.act('reminder_call_failed', `Voice call failed for ${lead.name}`, {
               parameters: { lead_id: String(lead._id) },
-              error: result.error || 'vapi_error',
+              error: result.error || 'voice_error',
             })
             call_details.push({ appt_id: String(appt._id), lead_name: lead.name, status: 'failed', error: result.error })
           }
 
-          // Rate-limit guard: 1 s between Vapi calls
+          // Rate-limit guard: 1 s between voice calls
           await new Promise((r) => setTimeout(r, 1000))
         }
 

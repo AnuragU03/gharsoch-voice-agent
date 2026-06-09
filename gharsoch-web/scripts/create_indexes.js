@@ -8,7 +8,7 @@ async function createIndexes() {
     return;
   }
 
-  console.log('Connecting to Cosmos DB to create indexes...');
+  console.log('Connecting to MongoDB to create indexes...');
   const client = new MongoClient(uri);
 
   try {
@@ -24,7 +24,7 @@ async function createIndexes() {
       const collection = db.collection(collName);
       
       try {
-        // Single-field indexes for Cosmos compatibility
+        // Single-field indexes
         await collection.createIndex({ created_at: -1 });
         await collection.createIndex({ updated_at: -1 });
 
@@ -32,7 +32,7 @@ async function createIndexes() {
           await collection.createIndex({ run_id: 1 });
           await collection.createIndex({ agent_id: 1 });
           await collection.createIndex({ started_at: -1 });
-          // Non-unique compound index (supported in many Cosmos RU configurations)
+          // Non-unique compound index
           await collection.createIndex({ agent_id: 1, started_at: -1 });
         }
         

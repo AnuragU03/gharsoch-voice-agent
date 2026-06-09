@@ -1,0 +1,5 @@
+
+# Local dev/debug artifacts (not for VCS)
+scratch_*.js
+ui_audit_shots/
+.claude/

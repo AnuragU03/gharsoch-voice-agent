@@ -100,7 +100,7 @@ export async function validateEnv(opts?: ValidateEnvOpts): Promise<void> {
  *   B) BOOTSTRAP_ADMIN_EMAIL is UNSET AND no admin exists → throw (lockout prevention)
  *   C) admin exists in DB → silent (all good regardless of env var)
  *
- * Mongo errors are caught and warned — a Cosmos blip at boot must not crash the server.
+ * Mongo errors are caught and warned — a DB blip at boot must not crash the server.
  *
  * NOTE: cron-triggered agent runs are NOT affected by this check —
  * they use x-cron-secret and operate on system behalf, independent of any user.
@@ -135,7 +135,7 @@ export async function validateAdminBootstrap(): Promise<void> {
   } catch (err) {
     // Re-throw our own lockout error — it must propagate
     if (err instanceof Error && err.message.includes('BOOTSTRAP_ADMIN_EMAIL')) throw err
-    // Any other error (Cosmos unreachable, timeout, etc.) — warn and continue
+    // Any other error (DB unreachable, timeout, etc.) — warn and continue
     console.warn('[BOOT] Could not verify admin bootstrap state (DB may be unreachable):', err)
   }
 }

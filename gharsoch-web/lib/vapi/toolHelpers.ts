@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import clientPromise from '@/lib/mongodb'
 import { ObjectId } from 'mongodb'
 
-const DB_NAME = 'test'
+const DB_NAME = process.env.MONGODB_DB || 'test'
 
 /**
  * Extract payload from Vapi's webhook request body.

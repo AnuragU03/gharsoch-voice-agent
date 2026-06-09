@@ -2,14 +2,20 @@ import clientPromise from '@/lib/mongodb'
 import type { Appointment } from '@/models/Appointment'
 import { ObjectId } from 'mongodb'
 import { createCalendarEvent } from '@/lib/services/googleCalendarService'
+import {
+  appointmentPolicyService,
+  DEFAULT_APPOINTMENT_BUFFER_MINUTES,
+  DEFAULT_APPOINTMENT_DURATION_MINUTES,
+} from '@/lib/services/appointmentPolicyService'
 
-const DB_NAME = 'test'
+const DB_NAME = process.env.MONGODB_DB || 'test'
 const COLLECTION = 'appointments'
 const IST_TIMEZONE = 'Asia/Kolkata'
 
-export type SerializedAppointment = Omit<Appointment, '_id' | 'scheduled_at' | 'created_at' | 'updated_at' | 'source_action_item_id'> & {
+export type SerializedAppointment = Omit<Appointment, '_id' | 'scheduled_at' | 'ends_at' | 'created_at' | 'updated_at' | 'source_action_item_id'> & {
   _id: string
   scheduled_at: string
+  ends_at?: string | null
   created_at: string
   updated_at: string
   // G1: serialized ObjectId
@@ -63,6 +69,7 @@ function serializeAppointment(appointment: any): SerializedAppointment {
     ...appointment,
     _id: String(appointment._id),
     scheduled_at: toIso(appointment.scheduled_at) || new Date().toISOString(),
+    ends_at: toIso(appointment.ends_at),
     created_at: toIso(appointment.created_at) || new Date().toISOString(),
     updated_at: toIso(appointment.updated_at) || new Date().toISOString(),
     // G1: serialize action item back-link
@@ -94,7 +101,7 @@ async function listAllAppointments() {
     lead_id: { $exists: true, $nin: ['', null] },
     property_id: { $exists: true, $nin: ['', null] },
     is_deleted: { $ne: true },
-  }).toArray()).sort(byScheduledAtAscending)
+  } as any).toArray()).sort(byScheduledAtAscending)
 }
 
 export const appointmentService = {
@@ -197,13 +204,37 @@ export const appointmentService = {
 
   async update(id: string, patch: Partial<Appointment>) {
     const collection = await getCollection()
+    const existing = await collection.findOne({ _id: new ObjectId(id) })
+    if (!existing) {
+      throw new Error('Appointment not found.')
+    }
+
     const updateDoc: Record<string, any> = {
       ...patch,
       updated_at: new Date(),
     }
 
-    if (patch.scheduled_at) {
-      updateDoc.scheduled_at = new Date(patch.scheduled_at)
+    if (patch.scheduled_at || patch.duration_minutes || patch.buffer_minutes) {
+      const durationMinutes = Number(patch.duration_minutes || existing.duration_minutes || DEFAULT_APPOINTMENT_DURATION_MINUTES)
+      const bufferMinutes = Number(patch.buffer_minutes || existing.buffer_minutes || DEFAULT_APPOINTMENT_BUFFER_MINUTES)
+      const window = appointmentPolicyService.getAppointmentWindow(
+        patch.scheduled_at || existing.scheduled_at,
+        durationMinutes,
+        bufferMinutes
+      )
+
+      await appointmentPolicyService.assertSlotAvailable({
+        brokerId: patch.broker_id || existing.broker_id,
+        scheduledAt: window.start,
+        durationMinutes,
+        bufferMinutes,
+        excludeAppointmentId: id,
+      })
+
+      updateDoc.scheduled_at = window.start
+      updateDoc.ends_at = window.endsAt
+      updateDoc.duration_minutes = window.durationMinutes
+      updateDoc.buffer_minutes = window.bufferMinutes
     }
 
     await collection.updateOne({ _id: new ObjectId(id) }, { $set: updateDoc })
@@ -222,6 +253,10 @@ export const appointmentService = {
     calendar_provider?: 'google' | 'outlook' | null
     source_action_item_id?: string | null
     reminder_call_id?: string | null
+    duration_minutes?: number
+    buffer_minutes?: number
+    booking_source?: string | null
+    hold_id?: string | null
   }) {
     const client = await clientPromise
     const db = client.db(DB_NAME)
@@ -236,11 +271,28 @@ export const appointmentService = {
 
     const collection = await getCollection()
     const now = new Date()
+    const brokerId = input.broker_id || (lead as any).broker_id || undefined
+    const window = appointmentPolicyService.getAppointmentWindow(
+      input.scheduled_at,
+      input.duration_minutes || DEFAULT_APPOINTMENT_DURATION_MINUTES,
+      input.buffer_minutes || DEFAULT_APPOINTMENT_BUFFER_MINUTES
+    )
+
+    await appointmentPolicyService.assertSlotAvailable({
+      brokerId,
+      scheduledAt: window.start,
+      durationMinutes: window.durationMinutes,
+      bufferMinutes: window.bufferMinutes,
+    })
+
     const document: Omit<Appointment, '_id'> = {
       lead_id: input.lead_id,
       property_id: input.property_id,
       agent_id: '',
-      scheduled_at: new Date(input.scheduled_at),
+      scheduled_at: window.start,
+      ends_at: window.endsAt,
+      duration_minutes: window.durationMinutes,
+      buffer_minutes: window.bufferMinutes,
       status: input.status || 'scheduled',
       reminder_sent: false,
       notes: input.notes || '',
@@ -251,12 +303,14 @@ export const appointmentService = {
       created_at: now,
       updated_at: now,
       // G1: pass through new fields
-      broker_id: input.broker_id || (lead as any).broker_id || undefined,
+      broker_id: brokerId,
       calendar_event_id: input.calendar_event_id ?? null,
       calendar_event_url: input.calendar_event_url ?? null,
       calendar_provider: input.calendar_provider ?? null,
       source_action_item_id: input.source_action_item_id ?? null,
       reminder_call_id: input.reminder_call_id ?? null,
+      booking_source: input.booking_source || 'manual',
+      hold_id: input.hold_id ?? null,
     }
 
     const result = await collection.insertOne(document)
@@ -282,7 +336,8 @@ export const appointmentService = {
             broker_name: brokerName,
             notes: document.notes || '',
             lead_id: document.lead_id,
-            scheduled_at: document.scheduled_at
+            scheduled_at: document.scheduled_at,
+            duration_minutes: document.duration_minutes,
           })
 
           if (cal.ok && cal.event_id) {

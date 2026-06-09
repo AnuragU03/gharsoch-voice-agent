@@ -1,11 +1,10 @@
 import clientPromise from '@/lib/mongodb'
-import { getCollection } from '@/lib/mongodb'
 import { ObjectId } from 'mongodb'
-import { triggerReengageCall } from '@/lib/vapiClient'
+import { runAgent, type AgentRunContext } from '@/lib/runAgent'
 import { tryAcquireLeadLock, releaseLeadLock } from './leadLockService'
 import { leadHasRecentOutboundCall } from './callService'
 
-const DB_NAME = 'test'
+const DB_NAME = process.env.MONGODB_DB || 'test'
 const REENGAGE_INTERVAL_DAYS = parseInt(process.env.REENGAGE_INTERVAL_DAYS || '60', 10)
 
 export interface ReengageResult {
@@ -84,11 +83,21 @@ export async function checkEligibility(lead: any): Promise<{ eligible: boolean; 
 /**
  * Eligibility check + auto-fire re-engage call.
  * Called from: leadService.create() (on-add) AND /api/cron/re-engage (daily sweep).
+ *
+ * Observability contract — matches the other agents:
+ *  - When invoked inside an existing agent run (cron passes its `ctx`), the
+ *    call/db work is routed through that run's wrappers so it appears in the
+ *    same execution trace as Path B.
+ *  - When invoked standalone (lead-create), it self-wraps in its own
+ *    `runAgent` event-trigger, exactly like the Matchmaker does. Eligibility
+ *    is checked first so skipped leads do not spawn empty agent runs.
  */
-export async function checkAndFireReengage(leadId: string): Promise<ReengageResult> {
+export async function checkAndFireReengage(
+  leadId: string,
+  parentCtx?: AgentRunContext
+): Promise<ReengageResult> {
   const client = await clientPromise
-  const db = client.db(DB_NAME)
-  const leadsCol = db.collection('leads')
+  const leadsCol = client.db(DB_NAME).collection('leads')
 
   let lead: any = null
   try {
@@ -104,39 +113,70 @@ export async function checkAndFireReengage(leadId: string): Promise<ReengageResu
     return { ok: false, reason: eligibility.reason }
   }
 
+  // Eligible → fire. Reuse the caller's agent run when present, otherwise
+  // run as our own traceable event-triggered agent (like the Matchmaker).
+  if (parentCtx) {
+    return fireReengage(parentCtx, lead)
+  }
+
+  const { output } = await runAgent<{ lead_id: string }, ReengageResult>({
+    agentId: 'dead_lead_reengager',
+    agentName: 'The Re-engager',
+    trigger: 'event',
+    input: { lead_id: leadId },
+    metadata: { trigger_type: 'event', sub_path: 'g7_reengage', source: 'on_create' },
+    handler: async (ctx) => fireReengage(ctx, lead),
+  })
+
+  return output ?? { ok: false, reason: 'agent_no_output' }
+}
+
+/**
+ * Performs the actual re-engage dispatch through the agent run wrappers so the
+ * call trigger, db writes, and reasoning are visible in the execution trace.
+ */
+async function fireReengage(ctx: AgentRunContext, lead: any): Promise<ReengageResult> {
+  const leadIdStr = lead._id.toString()
+
   // Lead lock — prevents matchmaker / follow-up from competing
   const lock = await tryAcquireLeadLock(
-    lead._id.toString(),
+    leadIdStr,
     'reengage',
     `Auto-fire re-engage for ${lead.last_visit_type} on ${lead.last_reengage_attempted_at ? 'cron sweep' : 'lead create'}`
   )
   if (!lock) {
+    await ctx.think('constraint_check', `Lead ${leadIdStr} is locked by another agent — skipping re-engage.`, { confidence: 1.0 })
     return { ok: false, reason: 'locked_by_other_cron' }
   }
 
   try {
     // Resolve broker info
     const broker = lead.broker_id
-      ? await db.collection('users').findOne({ _id: new ObjectId(lead.broker_id) }).catch(() => null)
+      ? await ctx.db.findOne<any>('users', { _id: new ObjectId(lead.broker_id) }).catch(() => null)
       : null
-    const brokerName = (broker as any)?.name || 'Aapka broker'
-    const brokerPhone = (broker as any)?.phone || ''
+    const brokerName = broker?.name || 'Aapka broker'
+    const brokerPhone = broker?.phone || ''
 
     // Resolve property info
     const property = lead.last_visit_property_id
-      ? await db.collection('properties').findOne({ _id: new ObjectId(lead.last_visit_property_id) }).catch(() => null)
+      ? await ctx.db.findOne<any>('properties', { _id: new ObjectId(lead.last_visit_property_id) }).catch(() => null)
       : null
 
     const daysSinceVisit = Math.floor(
       (Date.now() - new Date(lead.last_visit_date).getTime()) / (1000 * 60 * 60 * 24)
     )
 
-    const result = await triggerReengageCall({
+    await ctx.think('decision',
+      `Re-engaging ${lead.name} after ${daysSinceVisit} days (${lead.last_visit_type} at ${lead.last_visit_property || property?.title || 'property'}).`,
+      { confidence: 0.95, metadata: { days_since_visit: daysSinceVisit, visit_type: lead.last_visit_type } }
+    )
+
+    const result = await ctx.voice.triggerReengageCall({
       phone: lead.phone,
       name: lead.name,
       visitType: lead.last_visit_type || 'site_visit',
-      lastVisitProperty: lead.last_visit_property || (property as any)?.title || 'humare paas',
-      lastVisitPropertyLocation: (property as any)?.location || '',
+      lastVisitProperty: lead.last_visit_property || property?.title || 'humare paas',
+      lastVisitPropertyLocation: property?.location || '',
       lastVisitDateHuman: formatVisitDateHuman(lead.last_visit_date),
       daysSinceVisit,
       lastVisitSummary: lead.last_visit_summary || '',
@@ -145,64 +185,70 @@ export async function checkAndFireReengage(leadId: string): Promise<ReengageResu
       budgetRange: lead.budget_range || '',
       brokerName,
       brokerPhone,
+      leadId: leadIdStr,
     })
 
     if (result.success) {
-      // Insert call record
-      await db.collection('calls').insertOne({
-        lead_id: lead._id.toString(),
-        lead_name: lead.name,
-        lead_phone: lead.phone,
-        agent_name: 'Re-engage Agent',
-        agent_id: process.env.VAPI_ASSISTANT_REENGAGE_ID || 'system',
-        campaign_id: 'auto-reengage',
-        direction: 'outbound',
-        call_type: 'reengage',
-        duration: 0,
-        disposition: 'queued',
-        call_outcome: 'pending',
-        vapi_call_id: result.callId,
-        matched_property_id: lead.last_visit_property_id,
-        broker_id: lead.broker_id,
-        created_at: new Date(),
-        updated_at: new Date(),
-      })
+      const voiceCallId = result.voiceCallId || result.callId
+      if (voiceCallId) {
+        await ctx.db.updateOne(
+          'calls',
+          { voice_call_id: voiceCallId },
+          {
+            $set: {
+              lead_id: leadIdStr,
+              lead_name: lead.name,
+              lead_phone: lead.phone,
+              agent_name: 'Re-engage Agent',
+              agent_id: 'dead_lead_reengager',
+              campaign_id: 'auto-reengage',
+              direction: 'outbound',
+              call_type: 'reengage',
+              disposition: 'queued',
+              call_outcome: 'pending',
+              voice_call_id: voiceCallId,
+              room_name: result.roomName || voiceCallId,
+              voice_status: result.status || 'dialing',
+              matched_property_id: lead.last_visit_property_id,
+              broker_id: lead.broker_id,
+              updated_at: new Date(),
+            },
+          }
+        )
+      }
 
       // Stamp last_contacted_at and gate matchmaker
-      await leadsCol.updateOne(
+      await ctx.db.updateOne(
+        'leads',
         { _id: lead._id },
-        { 
-          $set: { 
-            last_contacted_at: new Date(), 
+        {
+          $set: {
+            last_contacted_at: new Date(),
             updated_at: new Date(),
             matchmaker_skip_until: new Date(Date.now() + 4 * 60 * 60 * 1000), // 4 hours
-            reengage_fired_at: new Date()
-          } 
+            reengage_fired_at: new Date(),
+          },
         }
       )
+    } else {
+      // No call placed (trunk_missing / voice_disabled / dispatch failure) → release the lock
+      await releaseLeadLock(leadIdStr, 'reengage')
     }
 
-    // Log to agent_execution_logs for observability
-    const execCol = await getCollection('agent_execution_logs')
-    await execCol.insertOne({
-      agent_name: 'reengager_auto_trigger',
-      lead_id: lead._id.toString(),
-      broker_id: lead.broker_id,
-      message: `Re-engage call ${result.success ? 'triggered' : 'failed'}. Visit type: ${lead.last_visit_type}, property: ${lead.last_visit_property}, ${daysSinceVisit} days ago.`,
-      metadata: {
-        call_id: result.callId,
-        visit_type: lead.last_visit_type,
-        days_since_visit: daysSinceVisit,
-        source_trigger: lead.last_reengage_attempted_at ? 'cron_sweep' : 'on_create',
+    await ctx.act('reengage_trigger', `Re-engage call ${result.success ? 'triggered' : 'failed'} for ${lead.name}`, {
+      parameters: { lead_id: leadIdStr, visit_type: lead.last_visit_type, days_since_visit: daysSinceVisit },
+      result: {
         success: result.success,
-        error: result.error,
+        voice_call_id: result.voiceCallId || result.callId,
+        room_name: result.roomName,
+        status: result.status,
       },
-      created_at: new Date(),
+      error: result.success ? undefined : result.error,
     })
 
-    return { ok: result.success, call_id: result.callId, reason: result.error }
+    return { ok: result.success, call_id: result.voiceCallId || result.callId, reason: result.error }
   } catch (err: any) {
-    await releaseLeadLock(lead._id.toString(), 'reengage')
+    await releaseLeadLock(leadIdStr, 'reengage')
     console.error('[reengagerService] Trigger failed:', err.message)
     throw err
   }

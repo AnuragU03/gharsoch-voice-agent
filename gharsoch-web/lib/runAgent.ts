@@ -8,8 +8,9 @@ import {
   triggerCallbackCall,
   triggerOutboundCall,
   triggerReminderCall,
+  triggerReengageCall,
   getCallDetails,
-} from '@/lib/vapiClient'
+} from '@/lib/voiceRuntime'
 import { builderKBService } from '@/lib/builderKBService'
 
 export type AgentTrigger = 'manual' | 'cron' | 'event'
@@ -60,11 +61,12 @@ export type AgentRunContext = {
     }) => Promise<{ content: string; usage?: Record<string, any> }>
   }
 
-  vapi: {
+  voice: {
     triggerOutboundCall: typeof triggerOutboundCall
     triggerCampaignCall: typeof triggerCampaignCall
     triggerCallbackCall: typeof triggerCallbackCall
     triggerReminderCall: typeof triggerReminderCall
+    triggerReengageCall: typeof triggerReengageCall
     getCallDetails: typeof getCallDetails
   }
 
@@ -156,12 +158,12 @@ export async function runAgent<TInput extends Record<string, any>, TOutput>(opts
     },
 
     db: {
-      findOne: async (collectionName, filter) => {
+      findOne: async <T = any>(collectionName: string, filter: Record<string, any>): Promise<T | null> => {
         await agentLogger.logAgentAction(runId, 'mongo_read', `findOne ${collectionName}`, { collectionName, filter })
         const collection = await getCollection(collectionName)
         return (await collection.findOne(filter)) as T | null
       },
-      findMany: async (collectionName, filter) => {
+      findMany: async <T = any>(collectionName: string, filter: Record<string, any>): Promise<T[]> => {
         await agentLogger.logAgentAction(runId, 'mongo_read', `find ${collectionName}`, { collectionName, filter })
         const collection = await getCollection(collectionName)
         return (await collection.find(filter).toArray()) as T[]
@@ -205,35 +207,41 @@ export async function runAgent<TInput extends Record<string, any>, TOutput>(opts
       },
     },
 
-    vapi: {
+    voice: {
       triggerOutboundCall: async (params) => {
-        await agentLogger.logAgentAction(runId, 'vapi', 'triggerOutboundCall', { assistantId: params.assistantId })
+        await agentLogger.logAgentAction(runId, 'voice', 'triggerOutboundCall', { phone: params.customerPhone, call_type: params.callType })
         const res = await triggerOutboundCall(params)
-        await agentLogger.logAgentAction(runId, 'vapi_result', 'triggerOutboundCall result', undefined, res as Record<string, any>)
+        await agentLogger.logAgentAction(runId, 'voice_result', 'triggerOutboundCall result', undefined, res as Record<string, any>)
         return res
       },
       triggerCampaignCall: async (lead, campaignContext, propertiesContext, matchedProperty) => {
-        await agentLogger.logAgentAction(runId, 'vapi', 'triggerCampaignCall', { phone: lead.phone })
+        await agentLogger.logAgentAction(runId, 'voice', 'triggerCampaignCall', { phone: lead.phone })
         const res = await triggerCampaignCall(lead, campaignContext, propertiesContext, matchedProperty)
-        await agentLogger.logAgentAction(runId, 'vapi_result', 'triggerCampaignCall result', undefined, res as Record<string, any>)
+        await agentLogger.logAgentAction(runId, 'voice_result', 'triggerCampaignCall result', undefined, res as Record<string, any>)
         return res
       },
       triggerCallbackCall: async (appointment) => {
-        await agentLogger.logAgentAction(runId, 'vapi', 'triggerCallbackCall', { lead_phone: appointment.lead_phone })
+        await agentLogger.logAgentAction(runId, 'voice', 'triggerCallbackCall', { phone: appointment.phone })
         const res = await triggerCallbackCall(appointment)
-        await agentLogger.logAgentAction(runId, 'vapi_result', 'triggerCallbackCall result', undefined, res as Record<string, any>)
+        await agentLogger.logAgentAction(runId, 'voice_result', 'triggerCallbackCall result', undefined, res as Record<string, any>)
         return res
       },
       triggerReminderCall: async (appointment) => {
-        await agentLogger.logAgentAction(runId, 'vapi', 'triggerReminderCall', { lead_phone: appointment.lead_phone })
+        await agentLogger.logAgentAction(runId, 'voice', 'triggerReminderCall', { phone: appointment.phone })
         const res = await triggerReminderCall(appointment)
-        await agentLogger.logAgentAction(runId, 'vapi_result', 'triggerReminderCall result', undefined, res as Record<string, any>)
+        await agentLogger.logAgentAction(runId, 'voice_result', 'triggerReminderCall result', undefined, res as Record<string, any>)
+        return res
+      },
+      triggerReengageCall: async (params) => {
+        await agentLogger.logAgentAction(runId, 'voice', 'triggerReengageCall', { phone: params.phone, visit_type: params.visitType })
+        const res = await triggerReengageCall(params)
+        await agentLogger.logAgentAction(runId, 'voice_result', 'triggerReengageCall result', undefined, res as Record<string, any>)
         return res
       },
       getCallDetails: async (callId) => {
-        await agentLogger.logAgentAction(runId, 'vapi', 'getCallDetails', { callId })
+        await agentLogger.logAgentAction(runId, 'voice', 'getCallDetails', { callId })
         const res = await getCallDetails(callId)
-        await agentLogger.logAgentAction(runId, 'vapi_result', 'getCallDetails result', undefined, { ok: !!res })
+        await agentLogger.logAgentAction(runId, 'voice_result', 'getCallDetails result', undefined, { ok: !!res })
         return res
       },
     },

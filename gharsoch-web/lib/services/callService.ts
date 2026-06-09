@@ -2,7 +2,7 @@ import clientPromise from '@/lib/mongodb'
 import type { Call } from '@/models/Call'
 import { ObjectId } from 'mongodb'
 
-const DB_NAME = 'test'
+const DB_NAME = process.env.MONGODB_DB || 'test'
 const COLLECTION = 'calls'
 
 export type SerializedCall = Omit<Call, '_id' | 'created_at' | 'updated_at' | 'follow_up_date' | 'analyzed_at'> & {
@@ -69,6 +69,8 @@ export type CallStripData = {
   avgDuration: string
   booked: number
   dncMarked: number
+  voiceMinutes: number
+  /** Legacy alias kept until UI labels are migrated. */
   vapiMinutes: number
 }
 
@@ -220,6 +222,72 @@ function extractToolName(run: any) {
   )
 }
 
+function compactUniqueStrings(values: unknown[]) {
+  return Array.from(new Set(values
+    .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+    .map((value) => value.trim())))
+}
+
+function getCallIdentityCandidates(call: any) {
+  return compactUniqueStrings([
+    call.voice_call_id,
+    call.room_name,
+    call.live_session_id,
+    call.vapi_call_id,
+  ])
+}
+
+function buildAgentLogCallIdentityConditions(callIds: string[]) {
+  return callIds.flatMap((callId) => [
+    { 'input_data.voice_call_id': callId },
+    { 'input_data.voiceCallId': callId },
+    { 'input_data.room_name': callId },
+    { 'input_data.roomName': callId },
+    { 'input_data.call_id': callId },
+    { 'input_data.vapi_call_id': callId },
+    { 'output_data.voice_call_id': callId },
+    { 'output_data.voiceCallId': callId },
+    { 'output_data.room_name': callId },
+    { 'output_data.roomName': callId },
+    { 'output_data.callId': callId },
+    { 'output_data.call_id': callId },
+    { 'output_data.vapi_call_id': callId },
+  ])
+}
+
+function runReferencesCall(run: any, callIds: string[]) {
+  if (callIds.length === 0) return false
+  const idSet = new Set(callIds)
+  const input = run.input_data || {}
+  const output = run.output_data || {}
+  const matches = Array.isArray(output.match_details) ? output.match_details : []
+  const candidates = compactUniqueStrings([
+    input.call_id,
+    input.voice_call_id,
+    input.voiceCallId,
+    input.room_name,
+    input.roomName,
+    input.vapi_call_id,
+    output.callId,
+    output.call_id,
+    output.voice_call_id,
+    output.voiceCallId,
+    output.room_name,
+    output.roomName,
+    output.vapi_call_id,
+    ...matches.flatMap((match: any) => [
+      match.call_id,
+      match.voice_call_id,
+      match.voiceCallId,
+      match.room_name,
+      match.roomName,
+      match.vapi_call_id,
+    ]),
+  ])
+
+  return candidates.some((candidate) => idSet.has(candidate))
+}
+
 export const callService = {
   async list(options: {
     direction?: string
@@ -257,20 +325,16 @@ export const callService = {
 
     const client = await clientPromise
     const db = client.db(DB_NAME)
+    const callIdentityCandidates = getCallIdentityCandidates(call)
+    const toolIdentityConditions = buildAgentLogCallIdentityConditions(callIdentityCandidates)
     const [lead, rawRuns, toolDispatchDocs, matchedProperty] = await Promise.all([
       call.lead_id ? db.collection('leads').findOne({ _id: new ObjectId(call.lead_id) }) : null,
       db.collection('agent_execution_logs').find({}).limit(250).toArray(),
-      call.vapi_call_id
+      toolIdentityConditions.length > 0
         ? db.collection('agent_execution_logs')
             .find({
               agent_id: 'voice_orchestrator',
-              $or: [
-                { 'input_data.vapi_call_id': call.vapi_call_id },
-                { 'input_data.call_id': call.vapi_call_id },
-                { 'output_data.callId': call.vapi_call_id },
-                { 'output_data.call_id': call.vapi_call_id },
-                { 'output_data.vapi_call_id': call.vapi_call_id },
-              ],
+              $or: toolIdentityConditions,
             })
             .sort({ created_at: 1 })
             .limit(50)
@@ -299,12 +363,9 @@ export const callService = {
         const matches = Array.isArray(output.match_details) ? output.match_details : []
 
         return (
-          input.call_id === call.vapi_call_id ||
+          runReferencesCall(run, callIdentityCandidates) ||
           input.lead_id === call.lead_id ||
-          output.callId === call.vapi_call_id ||
-          output.call_id === call.vapi_call_id ||
-          output.vapi_call_id === call.vapi_call_id ||
-          matches.some((match: any) => match.vapi_call_id === call.vapi_call_id)
+          matches.some((match: any) => match.lead_id === call.lead_id)
         )
       })
       .sort((a: any, b: any) => new Date(b.started_at || b.created_at || 0).getTime() - new Date(a.started_at || a.created_at || 0).getTime())[0]
@@ -375,6 +436,7 @@ export const callService = {
     }).length
     const totalDuration = todaysCalls.reduce((sum: number, call: any) => sum + Number(call.duration || 0), 0)
     const avgSeconds = connected > 0 ? Math.round(totalDuration / connected) : 0
+    const voiceMinutes = Number((totalDuration / 60).toFixed(1))
 
     return {
       callsToday: todaysCalls.length,
@@ -382,7 +444,8 @@ export const callService = {
       avgDuration: avgSeconds === 0 ? '0s' : avgSeconds < 60 ? `${avgSeconds}s` : `${Math.floor(avgSeconds / 60)}m ${avgSeconds % 60}s`,
       booked,
       dncMarked,
-      vapiMinutes: Number((totalDuration / 60).toFixed(1)),
+      voiceMinutes,
+      vapiMinutes: voiceMinutes,
     }
   },
 }

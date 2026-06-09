@@ -28,7 +28,7 @@ export async function POST(request: NextRequest) {
       )
     }
     const client = await clientPromise
-    const db = client.db('test')
+    const db = client.db(process.env.MONGODB_DB || 'test')
     
     await db.collection('calls').updateOne(
       { _id: new ObjectId(call_doc_id) },

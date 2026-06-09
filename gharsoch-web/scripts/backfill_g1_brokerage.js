@@ -101,7 +101,7 @@ async function backfillCollection(db, collectionName, report) {
       }
     }
 
-    // Throttle to avoid Cosmos DB RU pressure (16500 error pattern)
+    // Throttle to avoid DB pressure on batch operations
     if (i + BATCH_SIZE < missing.length) {
       await sleep(THROTTLE_MS);
     }

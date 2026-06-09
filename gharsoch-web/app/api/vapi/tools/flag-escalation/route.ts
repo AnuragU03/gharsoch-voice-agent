@@ -20,7 +20,7 @@ export async function POST(request: NextRequest) {
 
     const { reason, urgency } = payload.args
     const client = await clientPromise
-    const db = client.db('test')
+    const db = client.db(process.env.MONGODB_DB || 'test')
     
     // Update call
     if (call_doc_id) {

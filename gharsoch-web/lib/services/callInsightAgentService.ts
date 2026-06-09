@@ -30,7 +30,7 @@ export const callInsightAgentService = {
    */
   async analyzeCall(callId: string): Promise<any> {
     const client = await clientPromise
-    const db = client.db('test')
+    const db = client.db(process.env.MONGODB_DB || 'test')
 
     const call = await db.collection('calls').findOne({ _id: new ObjectId(callId) })
     if (!call) throw new Error(`Call ${callId} not found`)

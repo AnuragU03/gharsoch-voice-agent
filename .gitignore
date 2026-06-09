@@ -211,3 +211,9 @@ lyzr_*.txt
 # === Cursor AI workspace (LOCAL) ===
 .cursor/
 **/.cursor/
+
+# === Local dev storage (replaces Azure Blob when credits exhausted) ===
+uploads/
+archives/
+gharsoch-web/uploads/
+gharsoch-web/archives/

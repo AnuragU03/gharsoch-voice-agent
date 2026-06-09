@@ -9,7 +9,13 @@
     "lint": "next lint",
     "screenshots": "node scripts/capture_screenshots.js",
     "screenshots:login": "node scripts/capture_screenshots.js --login",
-    "seed:screenshots": "node scripts/seed_screenshot_data.js"
+    "seed:screenshots": "node scripts/seed_screenshot_data.js",
+    "cron": "node scripts/local-cron.js",
+    "cron:once": "node scripts/local-cron.js --once",
+    "cron:matchmaker": "node scripts/local-cron.js matchmaker",
+    "cron:followup": "node scripts/local-cron.js follow-up",
+    "cron:reminders": "node scripts/local-cron.js reminders",
+    "cron:reengage": "node scripts/local-cron.js re-engage"
   },
   "dependencies": {
     "@auth/mongodb-adapter": "^3.11.2",
@@ -53,6 +59,7 @@
     "googleapis": "^171.4.0",
     "input-otp": "^1.4.2",
     "jose": "^6.2.2",
+    "livekit-server-sdk": "^2.15.4",
     "lucide-react": "^0.441.0",
     "mongodb": "^5.9.2",
     "next": "14.2.23",

@@ -186,7 +186,7 @@ Only include pairs with score ≥ 75. If none qualify, return {"matches":[]}.`;
 
       if (matches.length === 0) {
         await ctx.think('result_analysis',
-          'GPT-4o found no client–property pairs with score ≥ 75 in this sweep. No Vapi calls triggered.',
+          'GPT-4o found no client–property pairs with score >= 75 in this sweep. No voice calls triggered.',
           { confidence: 0.95 }
         );
         return {
@@ -237,7 +237,7 @@ Only include pairs with score ≥ 75. If none qualify, return {"matches":[]}.`;
           },
         }).catch(() => {}); // Don't throw if client not found since some leads might not be linked to clients in old data
 
-        // Fetch the lead document to get phone/name for Vapi
+        // Fetch the lead document to get phone/name for voice outreach
         const lead = (unmatchedLeads as any[]).find((l) => String(l._id) === match.client_id);
 
         if (lead?.phone) {
@@ -274,8 +274,8 @@ Only include pairs with score ≥ 75. If none qualify, return {"matches":[]}.`;
             continue;
           }
 
-          const vapiResult = process.env.IMMEDIATE_CALL_AFTER_MATCH === "true" 
-            ? await ctx.vapi.triggerCampaignCall(
+          const voiceResult = process.env.IMMEDIATE_CALL_AFTER_MATCH === "true"
+            ? await ctx.voice.triggerCampaignCall(
             {
               phone: lead.phone,
               name: lead.name,
@@ -293,24 +293,27 @@ Only include pairs with score ≥ 75. If none qualify, return {"matches":[]}.`;
           ) 
           : { success: false, error: 'IMMEDIATE_CALL_AFTER_MATCH=false' };
 
-          if (vapiResult.success) {
-            await ctx.db.insertOne('calls', {
-              lead_id: match.client_id,
-              lead_name: lead.name,
-              lead_phone: lead.phone,
-              agent_name: 'The Matchmaker',
-              agent_id: process.env.VAPI_ASSISTANT_OUTBOUND_ID || 'system',
-              campaign_id: 'auto-matchmaker',
-              direction: 'outbound',
-              call_type: 'match_pitch',
-              duration: 0,
-              disposition: 'queued',
-              call_outcome: 'pending',
-              vapi_call_id: vapiResult.callId,
-              matched_property_id: match.property_id,
-              match_score: match.score,
-              created_at: new Date(),
-            });
+          if (voiceResult.success) {
+            await ctx.db.updateOne(
+              'calls',
+              { voice_call_id: voiceResult.voiceCallId || voiceResult.callId },
+              {
+                $set: {
+                  lead_id: match.client_id,
+                  lead_name: lead.name,
+                  lead_phone: lead.phone,
+                  agent_name: 'The Matchmaker',
+                  agent_id: 'matchmaker',
+                  campaign_id: 'auto-matchmaker',
+                  call_type: 'match_pitch',
+                  disposition: 'queued',
+                  call_outcome: 'pending',
+                  matched_property_id: match.property_id,
+                  match_score: match.score,
+                  updated_at: new Date(),
+                },
+              }
+            );
 
             callsTriggered++;
             match_details.push({
@@ -318,7 +321,8 @@ Only include pairs with score ≥ 75. If none qualify, return {"matches":[]}.`;
               property_id: match.property_id,
               score: match.score,
               rationale: match.rationale,
-              vapi_call_id: vapiResult.callId,
+              voice_call_id: voiceResult.voiceCallId || voiceResult.callId,
+              room_name: voiceResult.roomName,
               status: 'called',
             });
           } else {
@@ -327,7 +331,7 @@ Only include pairs with score ≥ 75. If none qualify, return {"matches":[]}.`;
               property_id: match.property_id,
               score: match.score,
               status: 'match_updated_call_failed',
-              error: vapiResult.error,
+              error: voiceResult.error,
             });
           }
         } else {
@@ -344,7 +348,7 @@ Only include pairs with score ≥ 75. If none qualify, return {"matches":[]}.`;
 
       // ── Step 3: result_analysis ───────────────────────────────────────
       await ctx.think('result_analysis',
-        `Matchmaker sweep complete. ${matches.length} pair(s) qualified (score ≥ 75). ${callsTriggered} Vapi call(s) triggered. ${matches.length - callsTriggered} updated without call (no phone or Vapi error).`,
+        `Matchmaker sweep complete. ${matches.length} pair(s) qualified (score >= 75). ${callsTriggered} voice call(s) triggered. ${matches.length - callsTriggered} updated without call (no phone or voice error).`,
         {
           confidence: 0.95,
           metadata: { matches: matches.length, calls_triggered: callsTriggered },
@@ -356,7 +360,7 @@ Only include pairs with score ≥ 75. If none qualify, return {"matches":[]}.`;
         calls_triggered: callsTriggered,
         total_leads_scanned: unmatchedLeads.length,
         match_details,
-        summary: `Matched ${matches.length} client–property pair(s); triggered ${callsTriggered} Vapi outbound call(s).`,
+        summary: `Matched ${matches.length} client-property pair(s); triggered ${callsTriggered} voice outbound call(s).`,
       };
     },
   });

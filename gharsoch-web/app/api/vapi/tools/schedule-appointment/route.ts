@@ -93,7 +93,7 @@ export async function POST(request: NextRequest) {
     }
 
     const client = await clientPromise
-    const db = client.db('test')
+    const db = client.db(process.env.MONGODB_DB || 'test')
 
     let propertyIdRaw = payload.args.property_id || payload.args.propertyId
     if (!propertyIdRaw) {

@@ -1,30 +1,25 @@
 /**
  * Call Archive Service
- * Handles packaging, compression, and upload of call histories to Azure Blob Storage
+ * Handles packaging, compression, and storage of call histories.
+ * 
+ * LOCAL MODE: Saves archives as JSON files in ./archives/ directory
+ * AZURE MODE: Uploads to Azure Blob Storage when AZURE_STORAGE_CONNECTION_STRING is set
  */
 
 import { v4 as uuidv4 } from 'uuid'
-import { BlobServiceClient } from '@azure/storage-blob'
+import fs from 'fs/promises'
+import path from 'path'
+import { ObjectId } from 'mongodb'
 import { getCollection } from '@/lib/mongodb'
 import { CallArchive } from '@/models/CallArchive'
 
+const LOCAL_ARCHIVE_DIR = path.join(process.cwd(), 'archives')
+
+function isLocalMode(): boolean {
+  return !process.env.AZURE_STORAGE_CONNECTION_STRING
+}
+
 class CallArchiveService {
-  private blobServiceClient: BlobServiceClient | null = null
-
-  /**
-   * Initialize Azure Blob Storage client
-   */
-  private async initializeBlobClient() {
-    if (this.blobServiceClient) return
-
-    const connectionString = process.env.AZURE_STORAGE_CONNECTION_STRING
-    if (!connectionString) {
-      throw new Error('AZURE_STORAGE_CONNECTION_STRING not configured')
-    }
-
-    this.blobServiceClient = BlobServiceClient.fromConnectionString(connectionString)
-  }
-
   /**
    * Archive calls older than specified days (automatic cleanup)
    */
@@ -110,13 +105,20 @@ class CallArchiveService {
     const leadsCollection = await getCollection('leads')
     const stateHistoryCollection = await getCollection('lead_state_history')
 
-    // Fetch full call details
+    // Fetch full call details. callIds are _id.toString() hex strings, so they
+    // must be converted back to ObjectId for the native driver to match.
+    const callObjectIds = callIds.filter(Boolean).map((id) => new ObjectId(id))
     const calls = await callsCollection
-      .find({ _id: { $in: callIds.map((id) => ({ $oid: id })) } })
+      .find({ _id: { $in: callObjectIds } })
       .toArray()
 
-    const leadIds = [...new Set(calls.map((c: any) => c.lead_id))]
-    const leads = await leadsCollection.find({ _id: { $in: leadIds } }).toArray()
+    // lead_id is stored on calls as a string; convert valid ones to ObjectId.
+    const leadIds = Array.from(
+      new Set(calls.map((c: any) => String(c.lead_id)).filter((id: string) => ObjectId.isValid(id)))
+    )
+    const leads = await leadsCollection
+      .find({ _id: { $in: leadIds.map((id) => new ObjectId(id)) } })
+      .toArray()
 
     const stateTransitions = await stateHistoryCollection
       .find({ lead_id: { $in: leadIds } })
@@ -136,13 +138,13 @@ class CallArchiveService {
         total_duration_seconds: calls.reduce((sum: number, c: any) => sum + (c.duration || 0), 0),
         call_outcomes: this.countByField(calls, 'call_outcome'),
         dispositions: this.countByField(calls, 'disposition'),
-        agent_names: [...new Set(calls.map((c: any) => c.agent_name))],
-        campaigns: [...new Set(calls.map((c: any) => c.campaign_id))],
+        agent_names: Array.from(new Set(calls.map((c: any) => c.agent_name))),
+        campaigns: Array.from(new Set(calls.map((c: any) => c.campaign_id))),
       },
     }
 
-    // Upload to blob
-    const blobPath = await this.uploadToBlob(archiveData)
+    // Upload/save archive
+    const storagePath = await this.saveArchive(archiveData)
 
     // Create archive record
     const archive: CallArchive = {
@@ -159,11 +161,11 @@ class CallArchiveService {
       retention_until: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
       metadata: archiveData.summary,
       blob_info: {
-        container: 'call-archives',
-        blob_name: blobPath.blob_name,
-        blob_url: blobPath.blob_url,
+        container: isLocalMode() ? 'local-archives' : 'call-archives',
+        blob_name: storagePath.blob_name,
+        blob_url: storagePath.blob_url,
         size_bytes: JSON.stringify(archiveData).length,
-        encryption_enabled: true,
+        encryption_enabled: !isLocalMode(),
       },
       state_transitions_count: stateTransitions.length,
       validation_records_count: stateTransitions.filter((st: any) => st.validation).length,
@@ -180,31 +182,38 @@ class CallArchiveService {
   }
 
   /**
-   * Upload archive to Azure Blob Storage
+   * Save archive to local filesystem or Azure Blob Storage
    */
-  private async uploadToBlob(
+  private async saveArchive(
     archiveData: any
   ): Promise<{ blob_name: string; blob_url: string }> {
-    await this.initializeBlobClient()
-
-    if (!this.blobServiceClient) {
-      throw new Error('Blob client not initialized')
-    }
-
-    const containerName = 'call-archives'
-    const containerClient = this.blobServiceClient.getContainerClient(containerName)
-
-    // Ensure container exists
-    await containerClient.createIfNotExists()
-
     const archiveId = uuidv4()
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-')
-    const blobName = `call-archive-${timestamp}-${archiveId}.json`
-
-    const blockBlobClient = containerClient.getBlockBlobClient(blobName)
-
-    // Compress and upload
+    const fileName = `call-archive-${timestamp}-${archiveId}.json`
     const jsonData = JSON.stringify(archiveData, null, 2)
+
+    if (isLocalMode()) {
+      // Save to local filesystem
+      await fs.mkdir(LOCAL_ARCHIVE_DIR, { recursive: true })
+      const filePath = path.join(LOCAL_ARCHIVE_DIR, fileName)
+      await fs.writeFile(filePath, jsonData, 'utf-8')
+      console.log(`[CallArchive] LOCAL: Saved archive to ${filePath}`)
+
+      return {
+        blob_name: fileName,
+        blob_url: `file://${filePath}`,
+      }
+    }
+
+    // Azure Blob Storage upload
+    const { BlobServiceClient } = require('@azure/storage-blob')
+    const connectionString = process.env.AZURE_STORAGE_CONNECTION_STRING!
+    const blobServiceClient = BlobServiceClient.fromConnectionString(connectionString)
+    const containerClient = blobServiceClient.getContainerClient('call-archives')
+
+    await containerClient.createIfNotExists()
+    const blockBlobClient = containerClient.getBlockBlobClient(fileName)
+
     await blockBlobClient.upload(jsonData, Buffer.byteLength(jsonData), {
       blobHTTPHeaders: {
         blobContentType: 'application/json',
@@ -213,7 +222,7 @@ class CallArchiveService {
     })
 
     return {
-      blob_name: blobName,
+      blob_name: fileName,
       blob_url: blockBlobClient.url,
     }
   }

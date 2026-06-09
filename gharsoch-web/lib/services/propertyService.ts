@@ -4,7 +4,7 @@ import { runMatchmaker } from '@/lib/agents/matchmaker'
 import { runPriceDropNegotiator } from '@/lib/agents/priceDropNegotiator'
 import { ObjectId } from 'mongodb'
 
-const DB_NAME = 'test'
+const DB_NAME = process.env.MONGODB_DB || 'test'
 const COLLECTION = 'properties'
 
 export type SerializedProperty = Omit<Property, '_id' | 'created_at' | 'updated_at'> & {
@@ -202,7 +202,7 @@ export async function softDeletePropertyCascade(
   const propertyIdStr = propertyId;
 
   const client = await clientPromise;
-  const db = client.db('test');
+  const db = client.db(process.env.MONGODB_DB || 'test');
   const propertiesCol = db.collection('properties');
   const leadsCol = db.collection('leads');
 

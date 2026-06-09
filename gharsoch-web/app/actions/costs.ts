@@ -8,10 +8,36 @@ export type CostBreakdown = {
   openAiCost: number | null
   openAiFallbackCost: number
   hasOpenAiUsageField: boolean
+  voiceCost: number
+  /** Legacy alias kept until the Costs UI label is migrated. */
   vapiCost: number
   totalRuns: number
   agentBreakdown: { agentId: string; runCount: number; estCost: number }[]
   largestRun: { runId: string; agentId: string; cost: number; timestamp: string } | null
+}
+
+function compactUniqueStrings(values: unknown[]) {
+  return Array.from(new Set(values
+    .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+    .map((value) => value.trim())))
+}
+
+function getRunCallIdentityCandidates(run: any) {
+  return compactUniqueStrings([
+    run.input_data?.call_id,
+    run.input_data?.voice_call_id,
+    run.input_data?.voiceCallId,
+    run.input_data?.room_name,
+    run.input_data?.roomName,
+    run.input_data?.vapi_call_id,
+    run.output_data?.callId,
+    run.output_data?.call_id,
+    run.output_data?.voice_call_id,
+    run.output_data?.voiceCallId,
+    run.output_data?.room_name,
+    run.output_data?.roomName,
+    run.output_data?.vapi_call_id,
+  ])
 }
 
 export async function fetchCostBreakdown(timeRange: '24h' | '7d' | '30d'): Promise<CostBreakdown> {
@@ -34,31 +60,23 @@ export async function fetchCostBreakdown(timeRange: '24h' | '7d' | '30d'): Promi
     projection: { run_id: 1, agent_id: 1, openai_usage: 1, input_data: 1, output_data: 1, started_at: 1, created_at: 1 }
   }).toArray()
 
-  // Find linked calls for vapi costs
-  const vapiCallIds = new Set<string>()
-  runs.forEach((run: any) => {
-    const callId = run.input_data?.call_id || run.output_data?.callId || run.output_data?.call_id
-    if (callId) vapiCallIds.add(callId)
-  })
-
-  let vapiCost = 0
+  let voiceCost = 0
   const callCostMap = new Map<string, number>()
 
-  // Also get total calls in window for overall Vapi cost
+  // Also get total calls in window for overall voice cost.
   const callsInWindow = await callsCollection.find({
     created_at: { $gte: cutoffDate }
   }, {
-    projection: { duration: 1, duration_seconds: 1, vapi_call_id: 1 }
+    projection: { duration: 1, duration_seconds: 1, voice_call_id: 1, room_name: 1, live_session_id: 1, vapi_call_id: 1 }
   }).toArray()
 
   callsInWindow.forEach((call: any) => {
     const duration = Number(call.duration || call.duration_seconds || 0)
     if (duration > 0) {
       const cost = (duration / 60) * 0.05
-      vapiCost += cost
-      if (call.vapi_call_id) {
-        callCostMap.set(call.vapi_call_id, cost)
-      }
+      voiceCost += cost
+      compactUniqueStrings([call.voice_call_id, call.room_name, call.live_session_id, call.vapi_call_id])
+        .forEach((callId) => callCostMap.set(callId, cost))
     }
   })
 
@@ -92,9 +110,11 @@ export async function fetchCostBreakdown(timeRange: '24h' | '7d' | '30d'): Promi
       runCost += 0.005
     }
 
-    const callId = run.input_data?.call_id || run.output_data?.callId || run.output_data?.call_id
-    if (callId && callCostMap.has(callId)) {
-      runCost += callCostMap.get(callId)!
+    const linkedCallCost = getRunCallIdentityCandidates(run)
+      .map((callId) => callCostMap.get(callId))
+      .find((cost): cost is number => typeof cost === 'number')
+    if (linkedCallCost) {
+      runCost += linkedCallCost
     }
 
     agentData.estCost += runCost
@@ -116,7 +136,8 @@ export async function fetchCostBreakdown(timeRange: '24h' | '7d' | '30d'): Promi
     openAiCost,
     openAiFallbackCost,
     hasOpenAiUsageField,
-    vapiCost,
+    voiceCost,
+    vapiCost: voiceCost,
     totalRuns: runs.length,
     agentBreakdown: Array.from(agentMap.entries()).map(([agentId, data]) => ({
       agentId,

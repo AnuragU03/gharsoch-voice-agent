@@ -77,11 +77,12 @@ export const config = {
      * - /api/auth/*      (NextAuth endpoints)
      * - /api/cron/*      (secured by x-cron-secret)
      * - /api/vapi/*      (secured by Vapi signature in Phase 12)
+     * - /api/voice/*     (secured by VOICE_RUNTIME_SECRET)
      * - /api/health      (public health check)
      * - /auth/*          (signin/signup pages)
      * - /_next/*         (Next.js internals)
      * - /favicon.ico, /robots.txt, etc.
      */
-    '/((?!api/auth|api/cron|api/vapi|api/health|auth/signin|_next|favicon.ico|robots.txt).*)',
+    '/((?!api/auth|api/cron|api/vapi|api/voice|api/health|auth/signin|_next|favicon.ico|robots.txt).*)',
   ],
 }

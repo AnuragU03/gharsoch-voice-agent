@@ -4,34 +4,25 @@ import OpenAI from 'openai'
 import { getAgentConfig } from '@/lib/agentRegistry'
 import { authErrorResponse, requireRole } from '@/lib/auth'
 import { runAgent } from '@/lib/runAgent'
+import { getCallDetails } from '@/lib/voiceRuntime'
 
-const VAPI_API_KEY = process.env.VAPI_API_KEY || ''
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY || '' })
 
-/**
- * Fetch call details from VAPI API.
- */
-async function fetchVapiCallDetails(callId: string) {
-  if (!VAPI_API_KEY || !callId) return null
+function isVoiceRuntimeConfigured() {
+  return Boolean(process.env.LIVEKIT_URL && process.env.LIVEKIT_API_KEY && process.env.LIVEKIT_API_SECRET)
+}
+
+async function fetchVoiceRoomDetails(roomName: string) {
+  if (!roomName || !isVoiceRuntimeConfigured()) return null
 
   try {
-    const res = await fetch(`https://api.vapi.ai/call/${callId}`, {
-      headers: { 'Authorization': `Bearer ${VAPI_API_KEY}` },
-    })
-    if (!res.ok) {
-      console.error(`[CallSync] VAPI fetch failed for ${callId}: ${res.status}`)
-      return null
-    }
-    return await res.json()
+    return await getCallDetails(roomName)
   } catch (err) {
-    console.error(`[CallSync] VAPI fetch error for ${callId}:`, err)
+    console.error(`[CallSync] Voice room fetch error for ${roomName}:`, err)
     return null
   }
 }
 
-/**
- * Extract structured data from transcript using GPT-4o.
- */
 async function analyzeTranscript(transcript: string) {
   if (!transcript || !process.env.OPENAI_API_KEY) return {}
 
@@ -50,7 +41,7 @@ async function analyzeTranscript(transcript: string) {
           - customer_objections: any objections raised (string)
           - follow_up_required: boolean
           - follow_up_notes: if follow-up needed, what should happen (string)
-          - next_steps: recommended next action (string)`
+          - next_steps: recommended next action (string)`,
         },
         { role: 'user', content: `Transcript:\n${transcript}` },
       ],
@@ -129,7 +120,7 @@ Check for conflicts and inconsistencies. Return validation results.`
         trigger: {
           type: 'call_sync',
           agent_name: agentConfig.name,
-          call_id: input.call_data._id || input.call_data.vapi_call_id,
+          call_id: input.call_data._id || input.call_data.voice_call_id || input.call_data.room_name,
         },
         validation: {
           validator_agent_run_id: ctx.runId,
@@ -160,38 +151,85 @@ Check for conflicts and inconsistencies. Return validation results.`
   return { runId, output }
 }
 
-/**
- * Build a readable transcript string from VAPI messages array.
- */
 function buildTranscriptFromMessages(messages: any[]): string {
   if (!Array.isArray(messages)) return ''
   return messages
-    .filter((m: any) => m.role && m.message)
-    .map((m: any) => `${m.role === 'assistant' ? 'Agent' : 'Customer'}: ${m.message}`)
+    .filter((m: any) => m.role && (m.message || m.text || m.content))
+    .map((m: any) => `${m.role === 'assistant' ? 'Agent' : 'Customer'}: ${m.message || m.text || m.content}`)
     .join('\n')
+}
+
+function getVoiceRoomIdentity(call: any): string {
+  return call.room_name || call.voice_call_id || call.live_session_id || ''
+}
+
+function buildPendingFilter(body: any) {
+  if (body.callId) {
+    return {
+      $or: [
+        { voice_call_id: body.callId },
+        { room_name: body.callId },
+        { live_session_id: body.callId },
+      ],
+    }
+  }
+
+  return {
+    call_status: { $in: ['in-progress', 'queued', 'ringing', 'dialing', 'room_created', 'initiated'] },
+    $or: [
+      { voice_call_id: { $exists: true, $ne: '' } },
+      { room_name: { $exists: true, $ne: '' } },
+      { live_session_id: { $exists: true, $ne: '' } },
+    ],
+  }
+}
+
+function buildNoTranscriptOutcome(call: any) {
+  const endedReason = call.ended_reason || call.voice_error || call.failure_reason || call.call_status || 'unknown'
+
+  if (String(endedReason).includes('no-answer') || String(endedReason).includes('busy') || String(endedReason).includes('did-not-answer')) {
+    return {
+      disposition: 'no_answer',
+      call_outcome: 'no_outcome',
+      call_summary: `Call was not answered. Reason: ${endedReason}`,
+      customer_interest_level: '',
+    }
+  }
+
+  if (String(endedReason).includes('voicemail')) {
+    return {
+      disposition: 'voicemail',
+      call_outcome: 'no_outcome',
+      call_summary: 'Call went to voicemail.',
+      customer_interest_level: '',
+    }
+  }
+
+  return {
+    disposition: call.disposition || 'unknown',
+    call_outcome: call.call_outcome || 'no_outcome',
+    call_summary: call.call_summary || `Voice room ended. Reason: ${endedReason}`,
+    customer_interest_level: call.customer_interest_level || '',
+  }
 }
 
 /**
  * POST /api/calls/sync
- * Syncs all in-progress calls with VAPI to get final status, transcript, recording, etc.
+ * Syncs in-progress voice calls with LiveKit room state and stored call artifacts.
  * Can also sync a single call by passing { callId: "..." } in the body.
  */
 export async function POST(request: NextRequest) {
   try {
     await requireRole(['admin', 'tech'])
-    // Phase 11.5: sync only calls visible to session.user.brokerage_id.
+
     let body: any = {}
-    try { body = await request.json() } catch {}
+    try {
+      body = await request.json()
+    } catch {}
 
     const calls = await getCollection('calls')
     const leads = await getCollection('leads')
-
-    // Find calls that need syncing
-    const filter: any = body.callId
-      ? { vapi_call_id: body.callId }
-      : { call_status: { $in: ['in-progress', 'queued', 'ringing'] } }
-
-    const pendingCalls = await calls.find(filter).toArray()
+    const pendingCalls = await calls.find(buildPendingFilter(body)).toArray()
 
     if (pendingCalls.length === 0) {
       return NextResponse.json({ success: true, synced: 0, message: 'No pending calls to sync' })
@@ -201,98 +239,70 @@ export async function POST(request: NextRequest) {
     const results: any[] = []
 
     for (const call of pendingCalls) {
-      if (!call.vapi_call_id) {
-        // No VAPI call ID — mark as failed
+      const roomName = getVoiceRoomIdentity(call)
+
+      if (!roomName) {
+        results.push({ id: call._id.toString(), status: 'skipped', reason: 'no_voice_room_identity' })
+        continue
+      }
+
+      if (!isVoiceRuntimeConfigured()) {
+        results.push({ id: call._id.toString(), status: 'skipped', reason: 'voice_runtime_not_configured', roomName })
+        continue
+      }
+
+      const activeRoom = await fetchVoiceRoomDetails(roomName)
+      if (activeRoom) {
         await calls.updateOne(
           { _id: call._id },
-          { $set: { call_status: 'failed', updated_at: new Date() } }
+          {
+            $set: {
+              call_status: 'in-progress',
+              status: 'in-progress',
+              voice_status: 'active',
+              room_name: roomName,
+              live_session_id: (activeRoom as any).sid || call.live_session_id || '',
+              updated_at: new Date(),
+            },
+          }
         )
-        results.push({ id: call._id.toString(), status: 'failed', reason: 'no_vapi_call_id' })
+        results.push({ id: call._id.toString(), status: 'still_active', roomName })
         continue
       }
 
-      const vapiData = await fetchVapiCallDetails(call.vapi_call_id)
-      if (!vapiData) {
-        results.push({ id: call._id.toString(), status: 'skipped', reason: 'vapi_fetch_failed' })
-        continue
-      }
+      const rawTranscript =
+        call.transcript ||
+        buildTranscriptFromMessages(call.messages || call.artifact?.messages || []) ||
+        ''
+      const recordingUrl = call.recording_url || call.recordingUrl || ''
+      const duration = call.ended_at && call.started_at
+        ? Math.round((new Date(call.ended_at).getTime() - new Date(call.started_at).getTime()) / 1000)
+        : call.duration || 0
 
-      // Check if call has ended
-      const vapiStatus = vapiData.status
-      if (vapiStatus === 'queued' || vapiStatus === 'ringing' || vapiStatus === 'in-progress') {
-        results.push({ id: call._id.toString(), status: 'still_active', vapiStatus })
-        continue
-      }
-
-      // Call has ended — extract data
-      // VAPI stores transcript in artifact.transcript or as messages array
-      const rawTranscript = vapiData.artifact?.transcript
-        || buildTranscriptFromMessages(vapiData.artifact?.messages || vapiData.messages)
-        || ''
-
-      const recordingUrl = vapiData.artifact?.recordingUrl
-        || vapiData.recordingUrl
-        || ''
-
-      const duration = vapiData.endedAt && vapiData.startedAt
-        ? Math.round((new Date(vapiData.endedAt).getTime() - new Date(vapiData.startedAt).getTime()) / 1000)
-        : vapiData.duration || 0
-
-      // Check for VAPI's built-in analysis
-      const vapiAnalysis = vapiData.analysis || {}
-      const vapiSummary = vapiAnalysis.summary || ''
-      const vapiStructuredData = vapiAnalysis.structuredData || {}
-
-      // Use GPT to analyze transcript if VAPI analysis is incomplete
       let extractedData: any = {}
       if (rawTranscript && rawTranscript.length > 20) {
-        if (vapiSummary && vapiStructuredData.disposition) {
-          // Use VAPI's analysis directly
-          extractedData = {
-            call_summary: vapiSummary,
-            disposition: vapiStructuredData.disposition || '',
-            call_outcome: vapiStructuredData.call_outcome || vapiStructuredData.callOutcome || '',
-            customer_interest_level: vapiStructuredData.customer_interest_level || vapiStructuredData.interestLevel || '',
-            key_requirements: vapiStructuredData.key_requirements || vapiStructuredData.requirements || '',
-            customer_objections: vapiStructuredData.customer_objections || vapiStructuredData.objections || '',
-            follow_up_required: vapiStructuredData.follow_up_required || false,
-            follow_up_notes: vapiStructuredData.follow_up_notes || '',
-            next_steps: vapiStructuredData.next_steps || vapiStructuredData.nextSteps || '',
-          }
-        } else {
-          // Fallback to GPT analysis
-          extractedData = await analyzeTranscript(rawTranscript)
-        }
+        extractedData = call.call_summary && call.disposition
+          ? {
+              call_summary: call.call_summary || '',
+              disposition: call.disposition || '',
+              call_outcome: call.call_outcome || '',
+              customer_interest_level: call.customer_interest_level || '',
+              key_requirements: call.key_requirements || '',
+              customer_objections: call.customer_objections || '',
+              follow_up_required: call.follow_up_required || false,
+              follow_up_notes: call.follow_up_notes || '',
+              next_steps: call.next_steps || '',
+            }
+          : await analyzeTranscript(rawTranscript)
       } else {
-        // Very short or empty transcript — call likely wasn't answered
-        const endedReason = vapiData.endedReason || ''
-        if (endedReason.includes('no-answer') || endedReason.includes('busy') || endedReason.includes('did-not-answer')) {
-          extractedData = {
-            disposition: 'no_answer',
-            call_outcome: 'no_outcome',
-            call_summary: `Call was not answered. Reason: ${endedReason}`,
-            customer_interest_level: '',
-          }
-        } else if (endedReason.includes('voicemail')) {
-          extractedData = {
-            disposition: 'voicemail',
-            call_outcome: 'no_outcome',
-            call_summary: 'Call went to voicemail.',
-            customer_interest_level: '',
-          }
-        } else {
-          extractedData = {
-            disposition: endedReason || 'unknown',
-            call_outcome: 'no_outcome',
-            call_summary: `Call ended. Reason: ${endedReason || 'unknown'}`,
-            customer_interest_level: '',
-          }
-        }
+        extractedData = buildNoTranscriptOutcome(call)
       }
 
-      // Update the call record with all the extracted data
       const updateData: Record<string, any> = {
         call_status: 'completed',
+        status: 'completed',
+        voice_status: 'completed',
+        room_name: roomName,
         duration,
         recording_url: recordingUrl || call.recording_url || '',
         transcript: rawTranscript || call.transcript || '',
@@ -309,12 +319,11 @@ export async function POST(request: NextRequest) {
       }
 
       if (extractedData.follow_up_required) {
-        updateData.follow_up_date = new Date(Date.now() + 86400000) // Next day
+        updateData.follow_up_date = new Date(Date.now() + 86400000)
       }
 
       await calls.updateOne({ _id: call._id }, { $set: updateData })
 
-      // Also update the lead with insights from the call
       let updatedLead: any = null
       if (call.lead_phone && extractedData.customer_interest_level) {
         const leadUpdate: Record<string, any> = {
@@ -323,6 +332,7 @@ export async function POST(request: NextRequest) {
           last_contacted_at: new Date(),
           first_call_completed: true,
         }
+
         if (extractedData.customer_interest_level === 'hot') {
           leadUpdate.qualification_status = 'qualified'
           leadUpdate.lead_score = 80
@@ -330,25 +340,27 @@ export async function POST(request: NextRequest) {
           leadUpdate.qualification_status = 'qualified'
           leadUpdate.lead_score = 50
         }
+
         if (extractedData.follow_up_required) {
           leadUpdate.next_follow_up_date = new Date(Date.now() + 86400000)
           leadUpdate.status = 'follow_up'
         }
+
         if (extractedData.customer_objections) {
           leadUpdate.objections = extractedData.customer_objections
         }
 
-        const result = await leads.updateOne({ phone: call.lead_phone }, { $set: leadUpdate })
+        await leads.updateOne({ phone: call.lead_phone }, { $set: leadUpdate })
         updatedLead = await leads.findOne({ phone: call.lead_phone })
       }
 
-      // Call State Validator to check for inconsistencies
       try {
         if (updatedLead) {
           const { output } = await runCallStateValidation(
             {
               _id: call._id.toString(),
-              vapi_call_id: call.vapi_call_id,
+              voice_call_id: call.voice_call_id,
+              room_name: roomName,
               lead_id: call.lead_id,
               disposition: extractedData.disposition,
               call_outcome: extractedData.call_outcome,
@@ -375,16 +387,16 @@ export async function POST(request: NextRequest) {
         }
       } catch (validationError) {
         console.error('[CallSync] State validation error (non-blocking):', validationError)
-        // Continue sync even if validation fails — it's a secondary check
       }
 
       syncedCount++
       results.push({
         id: call._id.toString(),
         status: 'synced',
+        roomName,
         disposition: extractedData.disposition,
-        hasSummary: !!extractedData.call_summary,
-        hasTranscript: !!rawTranscript,
+        hasSummary: Boolean(extractedData.call_summary),
+        hasTranscript: Boolean(rawTranscript),
         duration,
       })
     }

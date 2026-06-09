@@ -4,7 +4,7 @@ import type { Lead } from '@/models/Lead'
 import { ObjectId } from 'mongodb'
 import { applyLeadAliases, normalizeLeadWrite } from './leadFieldAliases'
 
-const DB_NAME = 'test'
+const DB_NAME = process.env.MONGODB_DB || 'test'
 const COLLECTION = 'leads'
 
 export type LeadPipelineStage = 'new' | 'contacted' | 'site_visit' | 'negotiation' | 'closed'

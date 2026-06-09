@@ -3,6 +3,12 @@ import { getCollection } from '@/lib/mongodb'
 import { ObjectId } from 'mongodb'
 import { appointmentService } from '@/lib/services/appointmentService'
 import { authErrorResponse, requireRole, requireSession } from '@/lib/auth'
+import {
+  AppointmentConflictError,
+  appointmentPolicyService,
+  DEFAULT_APPOINTMENT_BUFFER_MINUTES,
+  DEFAULT_APPOINTMENT_DURATION_MINUTES,
+} from '@/lib/services/appointmentPolicyService'
 
 export async function GET(request: NextRequest) {
   try {
@@ -72,6 +78,9 @@ export async function POST(request: NextRequest) {
       status: body.status || 'scheduled',
       notes: body.notes || '',
       broker_id: body.broker_id || process.env.DEFAULT_BROKER_ID || undefined,
+      duration_minutes: body.duration_minutes || DEFAULT_APPOINTMENT_DURATION_MINUTES,
+      buffer_minutes: body.buffer_minutes || DEFAULT_APPOINTMENT_BUFFER_MINUTES,
+      booking_source: 'manual',
     })
 
     return NextResponse.json({
@@ -81,6 +90,15 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     const authResponse = authErrorResponse(error)
     if (authResponse) return authResponse
+    if (error instanceof AppointmentConflictError) {
+      return NextResponse.json({
+        success: false,
+        error: error.code,
+        message: error.message,
+        conflicts: error.conflicts,
+        alternatives: error.alternatives,
+      }, { status: 409 })
+    }
     console.error('[API/Appointments] POST Error:', error)
     return NextResponse.json({ success: false, error: (error as Error).message }, { status: 500 })
   }
@@ -111,6 +129,29 @@ export async function PUT(request: NextRequest) {
         scheduledAt = scheduledAt + '+05:30'
       }
       updates.scheduled_at = new Date(scheduledAt)
+    }
+
+    if (updates.scheduled_at || updates.duration_minutes || updates.buffer_minutes) {
+      const durationMinutes = Number(updates.duration_minutes || existing.duration_minutes || DEFAULT_APPOINTMENT_DURATION_MINUTES)
+      const bufferMinutes = Number(updates.buffer_minutes || existing.buffer_minutes || DEFAULT_APPOINTMENT_BUFFER_MINUTES)
+      const window = appointmentPolicyService.getAppointmentWindow(
+        updates.scheduled_at || existing.scheduled_at,
+        durationMinutes,
+        bufferMinutes
+      )
+
+      await appointmentPolicyService.assertSlotAvailable({
+        brokerId: updates.broker_id || existing.broker_id,
+        scheduledAt: window.start,
+        durationMinutes,
+        bufferMinutes,
+        excludeAppointmentId: _id,
+      })
+
+      updates.scheduled_at = window.start
+      updates.ends_at = window.endsAt
+      updates.duration_minutes = window.durationMinutes
+      updates.buffer_minutes = window.bufferMinutes
     }
 
     const result = await appointments.updateOne(
@@ -144,6 +185,7 @@ export async function PUT(request: NextRequest) {
           // Reschedule — update calendar event time
           const upd = await updateCalendarEvent(brokerId, calEventId, {
             scheduled_at: updates.scheduled_at,
+            duration_minutes: updates.duration_minutes || existing.duration_minutes || DEFAULT_APPOINTMENT_DURATION_MINUTES,
           } as any)
           console.log('[appointments PUT] Calendar event updated:', upd.ok ? 'success' : upd.error)
         }
@@ -156,6 +198,15 @@ export async function PUT(request: NextRequest) {
   } catch (error) {
     const authResponse = authErrorResponse(error)
     if (authResponse) return authResponse
+    if (error instanceof AppointmentConflictError) {
+      return NextResponse.json({
+        success: false,
+        error: error.code,
+        message: error.message,
+        conflicts: error.conflicts,
+        alternatives: error.alternatives,
+      }, { status: 409 })
+    }
     console.error('[API/Appointments] PUT Error:', error)
     return NextResponse.json({ success: false, error: (error as Error).message }, { status: 500 })
   }

@@ -84,7 +84,7 @@ export default function LeadsSection() {
       if (window.confirm(data.message + '\n\nClick OK to open this lead.')) {
         setShowAdd(false)
         setForm({ name: '', phone: '', email: '', source: '', budget_range: '', location_pref: '', property_type: '', notes: '', timeline: '', place: '', next_follow_up_date: '', followup_reason: '' })
-        setSearchFilter(form.phone)
+        setSearch(form.phone)
         fetchLeads()
       }
     } else {

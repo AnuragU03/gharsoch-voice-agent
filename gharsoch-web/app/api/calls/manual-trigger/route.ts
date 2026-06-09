@@ -3,7 +3,7 @@ import { auth, authErrorResponse } from '@/lib/auth'
 import { requireBrokerId, BrokerScopeMissingError } from '@/lib/auth/requireBroker'
 import clientPromise from '@/lib/mongodb'
 import { ObjectId } from 'mongodb'
-import { triggerCampaignCall } from '@/lib/vapiClient'
+import { triggerCampaignCall } from '@/lib/voiceRuntime'
 
 export async function POST(request: NextRequest) {
   try {
@@ -23,7 +23,7 @@ export async function POST(request: NextRequest) {
     }
     
     const client = await clientPromise
-    const db = client.db('test')
+    const db = client.db(process.env.MONGODB_DB || 'test')
     
     // Verify lead belongs to this broker
     const lead = await db.collection('leads').findOne({ _id: new ObjectId(lead_id), broker_id: brokerId })
@@ -41,9 +41,9 @@ export async function POST(request: NextRequest) {
       created_at: new Date(),
     })
     
-    // Fire the call
-    // Note: triggerCampaignCall connects to the standard outbound assistant
+    // Fire the call through the shared voice runtime.
     const result = await triggerCampaignCall({
+      _id: lead._id.toString(),
       phone: lead.phone,
       name: lead.name,
       budget_range: lead.budget_range,
@@ -59,7 +59,12 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ ok: false, error: result.error || 'Trigger failed' }, { status: 400 })
     }
     
-    return NextResponse.json({ ok: true, call_id: result.callId })
+    return NextResponse.json({
+      ok: true,
+      call_id: result.voiceCallId || result.callId,
+      voice_call_id: result.voiceCallId || result.callId,
+      room_name: result.roomName,
+    })
   } catch (error: any) {
     const authResponse = authErrorResponse(error)
     if (authResponse) return authResponse

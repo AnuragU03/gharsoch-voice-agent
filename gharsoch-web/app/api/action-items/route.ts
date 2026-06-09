@@ -71,7 +71,7 @@ export async function POST(request: NextRequest) {
 
     // Verify lead scoping (must belong to this broker)
     const client = await clientPromise
-    const lead = await client.db('test').collection('leads').findOne({ 
+    const lead = await client.db(process.env.MONGODB_DB || 'test').collection('leads').findOne({ 
       _id: new ObjectId(parsed.data.lead_id), 
       broker_id: brokerId,
       is_deleted: { $ne: true }

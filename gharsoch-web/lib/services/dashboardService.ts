@@ -4,7 +4,7 @@ import type { Campaign } from '@/models/Campaign'
 import type { Lead } from '@/models/Lead'
 import type { AgentDashboardRun } from '@/lib/services/agentDashboardService'
 
-const DB_NAME = 'test'
+const DB_NAME = process.env.MONGODB_DB || 'test'
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000
 
 export type DashboardLead = Omit<Lead, '_id' | 'created_at' | 'updated_at' | 'last_contacted_at' | 'next_follow_up_date'> & {

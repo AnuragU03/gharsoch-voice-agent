@@ -2,7 +2,7 @@ import clientPromise, { getCollection } from '@/lib/mongodb';
 import { Client } from '@/models/Client';
 import { ObjectId } from 'mongodb';
 
-const DB_NAME = 'test';
+const DB_NAME = process.env.MONGODB_DB || 'test';
 const COLLECTION = 'clients';
 
 export type SerializedClient = Omit<Client, '_id' | 'lead_id' | 'created_at' | 'updated_at'> & {

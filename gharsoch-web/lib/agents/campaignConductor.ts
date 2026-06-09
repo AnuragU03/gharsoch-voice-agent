@@ -3,7 +3,7 @@
  *
  * Picks up a campaign in `queued` status, resolves target leads,
  * enforces the TRAI calling window (09:00–21:00 IST), dials up to 30
- * leads per run via Vapi, and logs every action through the §4 runAgent
+ * leads per run through the voice runtime, and logs every action through the §4 runAgent
  * contract so every step appears in agent_execution_logs and /ai-operations.
  */
 
@@ -291,7 +291,6 @@ export async function runCampaignConductor(
         }
       )
 
-      const assistantId = process.env.VAPI_ASSISTANT_OUTBOUND_ID ?? ''
       let dialed = 0
 
       for (const lead of batch) {
@@ -318,10 +317,14 @@ export async function runCampaignConductor(
         }
 
         try {
-          const result = await ctx.vapi.triggerOutboundCall({
-            assistantId,
+          const result = await ctx.voice.triggerOutboundCall({
             customerPhone: (lead as any).phone,
             customerName: (lead as any).name,
+            callType: 'campaign',
+            agentName: 'Campaign Conductor',
+            agentId: 'campaign_conductor',
+            leadId,
+            campaignId,
             metadata: {
               campaign_id: campaignId,
               lead_id: leadId,
@@ -329,23 +332,30 @@ export async function runCampaignConductor(
             },
           })
 
-          // Insert call record
-          await ctx.db.insertOne('calls', {
-            lead_id: new ObjectId(leadId),
-            campaign_id: new ObjectId(campaignId),
-            direction: 'outbound',
-            call_type: 'outbound',
-            vapi_call_id: result.callId ?? '',
-            status: 'initiated',
-            call_status: 'initiated',
-            assistant_id: assistantId,
-            lead_name: (lead as any).name ?? '',
-            lead_phone: (lead as any).phone ?? '',
-            agent_name: 'Campaign Conductor',
-            trai_compliant: true,
-            created_at: new Date(),
-            updated_at: new Date(),
-          })
+          if (!result.success) {
+            await ctx.act('voice_call_failed', `Voice call failed for lead ${leadId}: ${result.error || result.status || 'unknown_error'}`, {
+              parameters: { lead_id: leadId, status: result.status },
+              error: result.error || 'voice_error',
+            })
+            continue
+          }
+
+          await ctx.db.updateOne(
+            'calls',
+            { voice_call_id: result.voiceCallId || result.callId },
+            {
+              $set: {
+                campaign_id: campaignId,
+                call_type: 'campaign',
+                lead_name: (lead as any).name ?? '',
+                lead_phone: (lead as any).phone ?? '',
+                agent_name: 'Campaign Conductor',
+                agent_id: 'campaign_conductor',
+                trai_compliant: true,
+                updated_at: new Date(),
+              },
+            }
+          )
 
           // Stamp lead as contacted
           await ctx.db.updateOne(
@@ -357,7 +367,7 @@ export async function runCampaignConductor(
           dialed++
         } catch (e: unknown) {
           const msg = e instanceof Error ? e.message : String(e)
-          await ctx.act('vapi_call_failed', `Vapi call failed for lead ${leadId}: ${msg}`, {
+          await ctx.act('voice_call_failed', `Voice call failed for lead ${leadId}: ${msg}`, {
             parameters: { lead_id: leadId },
             error: msg,
           })

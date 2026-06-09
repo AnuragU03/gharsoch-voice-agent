@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getCollection } from '@/lib/mongodb'
 import { ObjectId } from 'mongodb'
-import { triggerCampaignCall } from '@/lib/vapiClient'
+import { triggerCampaignCall } from '@/lib/voiceRuntime'
 import { authErrorResponse, requireRole } from '@/lib/auth'
 import { leadHasRecentOutboundCall } from '@/lib/services/callService'
 import { auth } from '@/lib/auth'
@@ -66,7 +66,7 @@ export async function POST(request: NextRequest) {
         }, { status: 429 })
       }
 
-      // Fetch premium properties for this lead's city to inject into Vapi memory
+      // Fetch premium properties for this lead's city to inject into voice context.
       const properties = await getCollection('properties')
       const matchingProperties = await properties.find({ 
         is_deleted: { $ne: true },
@@ -79,6 +79,7 @@ export async function POST(request: NextRequest) {
       ).join('\n')
 
       const result = await triggerCampaignCall({
+        _id: lead._id.toString(),
         phone: lead.phone,
         name: lead.name,
         budget_range: lead.budget_range,
@@ -88,20 +89,41 @@ export async function POST(request: NextRequest) {
       }, undefined, propertiesContext)
 
       if (!result.success) {
-        // Log failed call due to Vapi/Network error
+        // Log failed call due to voice runtime/network error.
         const calls = await getCollection('calls')
-        await calls.insertOne({
-          lead_id: lead._id.toString(),
-          broker_id: brokerId,
-          lead_phone: lead.phone,
-          status: 'failed',
-          call_status: 'failed',
-          failure_reason: result.error || 'vapi_transport_error',
-          direction: 'outbound',
-          call_type: 'broker_initiated',
-          created_at: new Date(),
-          updated_at: new Date(),
-        })
+        const voiceCallId = result.voiceCallId || result.callId
+        if (voiceCallId) {
+          await calls.updateOne(
+            { voice_call_id: voiceCallId },
+            {
+              $set: {
+                lead_id: lead._id.toString(),
+                broker_id: brokerId,
+                lead_phone: lead.phone,
+                status: 'failed',
+                call_status: 'failed',
+                voice_status: result.status || 'failed',
+                failure_reason: result.error || 'voice_transport_error',
+                direction: 'outbound',
+                call_type: 'broker_initiated',
+                updated_at: new Date(),
+              },
+            }
+          )
+        } else {
+          await calls.insertOne({
+            lead_id: lead._id.toString(),
+            broker_id: brokerId,
+            lead_phone: lead.phone,
+            status: 'failed',
+            call_status: 'failed',
+            failure_reason: result.error || 'voice_transport_error',
+            direction: 'outbound',
+            call_type: 'broker_initiated',
+            created_at: new Date(),
+            updated_at: new Date(),
+          })
+        }
 
         return NextResponse.json({ success: false, error: result.error }, { status: 502 })
       }
@@ -112,45 +134,40 @@ export async function POST(request: NextRequest) {
         { $set: { last_contacted_at: new Date(), updated_at: new Date() }, $inc: { total_calls: 1 } }
       )
 
-      // Immediately save an initial call log so it appears in the UI right away
+      // The voice runtime already created the initial call log; enrich it for the UI.
       const calls = await getCollection('calls')
-      await calls.insertOne({
-        lead_id: lead._id.toString(),
-        lead_name: lead.name || '',
-        lead_phone: lead.phone,
-        broker_id: brokerId,
-        agent_name: 'GharSoch AI',
-        agent_id: '',
-        campaign_id: '',
-        direction: 'outbound',
-        call_type: 'outbound',
-        duration: 0,
-        disposition: '',
-        call_outcome: '',
-        call_summary: '',
-        customer_availability: '',
-        preferred_callback_time: '',
-        preferred_callback_days: [],
-        customer_interest_level: '',
-        follow_up_required: false,
-        follow_up_date: null,
-        follow_up_notes: '',
-        key_requirements: '',
-        customer_objections: '',
-        next_steps: '',
-        recording_url: '',
-        transcript: '',
-        trai_compliant: true,
-        call_status: 'in-progress',
-        vapi_call_id: result.callId || '',
-        created_at: new Date(),
-        updated_at: new Date(),
-      })
+      const voiceCallId = result.voiceCallId || result.callId
+      if (voiceCallId) {
+        await calls.updateOne(
+          { voice_call_id: voiceCallId },
+          {
+            $set: {
+              lead_id: lead._id.toString(),
+              lead_name: lead.name || '',
+              lead_phone: lead.phone,
+              broker_id: brokerId,
+              agent_name: 'GharSoch AI',
+              agent_id: 'manual_broker_override',
+              campaign_id: '',
+              direction: 'outbound',
+              call_type: 'broker_initiated',
+              call_status: 'in-progress',
+              status: 'in-progress',
+              voice_status: result.status || 'dialing',
+              voice_call_id: voiceCallId,
+              room_name: result.roomName || voiceCallId,
+              updated_at: new Date(),
+            },
+          }
+        )
+      }
 
       return NextResponse.json({
         success: true,
         message: 'Call triggered',
-        callId: result.callId,
+        callId: voiceCallId,
+        voice_call_id: voiceCallId,
+        room_name: result.roomName,
       })
     }
 
@@ -180,7 +197,7 @@ export async function POST(request: NextRequest) {
         { $set: { status: 'active', updated_at: new Date() } }
       )
 
-      const results: { leadId: string; success: boolean; callId?: string; error?: string }[] = []
+      const results: { leadId: string; success: boolean; callId?: string; voiceCallId?: string; roomName?: string; error?: string }[] = []
       const cooldownSkips: { lead_id: string; reason: string }[] = []
       const cooldownMins = parseInt(process.env.OUTBOUND_COOLDOWN_MINUTES || '240')
       const propertiesColl = await getCollection('properties')
@@ -209,7 +226,7 @@ export async function POST(request: NextRequest) {
           continue
         }
 
-        // Fetch premium properties for this lead's city to inject into Vapi memory
+        // Fetch premium properties for this lead's city to inject into voice context.
         const matchingProperties = await propertiesColl.find({ 
           is_deleted: { $ne: true },
           city: { $regex: new RegExp(`^${lead.place || 'Ahmedabad'}$`, 'i') },
@@ -222,6 +239,7 @@ export async function POST(request: NextRequest) {
 
         const result = await triggerCampaignCall(
           {
+            _id: lead._id.toString(),
             phone: lead.phone,
             name: lead.name,
             budget_range: lead.budget_range,
@@ -230,6 +248,8 @@ export async function POST(request: NextRequest) {
             notes: lead.notes,
           },
           {
+            _id: campaign._id.toString(),
+            campaign_id: campaign._id.toString(),
             campaign_name: campaign.name,
             script_template: campaign.script_template,
           },
@@ -237,24 +257,48 @@ export async function POST(request: NextRequest) {
         )
 
         if (!result.success) {
-          await callsCol.insertOne({
-            lead_id: lead._id.toString(),
-            broker_id: brokerId,
-            lead_phone: lead.phone,
-            status: 'failed',
-            call_status: 'failed',
-            failure_reason: result.error || 'vapi_transport_error',
-            direction: 'outbound',
-            call_type: 'campaign',
-            created_at: new Date(),
-            updated_at: new Date(),
-          })
+          const voiceCallId = result.voiceCallId || result.callId
+          if (voiceCallId) {
+            await callsCol.updateOne(
+              { voice_call_id: voiceCallId },
+              {
+                $set: {
+                  lead_id: lead._id.toString(),
+                  broker_id: brokerId,
+                  lead_phone: lead.phone,
+                  campaign_id: campaign._id.toString(),
+                  status: 'failed',
+                  call_status: 'failed',
+                  voice_status: result.status || 'failed',
+                  failure_reason: result.error || 'voice_transport_error',
+                  direction: 'outbound',
+                  call_type: 'campaign',
+                  updated_at: new Date(),
+                },
+              }
+            )
+          } else {
+            await callsCol.insertOne({
+              lead_id: lead._id.toString(),
+              broker_id: brokerId,
+              lead_phone: lead.phone,
+              status: 'failed',
+              call_status: 'failed',
+              failure_reason: result.error || 'voice_transport_error',
+              direction: 'outbound',
+              call_type: 'campaign',
+              created_at: new Date(),
+              updated_at: new Date(),
+            })
+          }
         }
 
         results.push({
           leadId: lead._id.toString(),
           success: result.success,
-          callId: result.callId,
+          callId: result.voiceCallId || result.callId,
+          voiceCallId: result.voiceCallId || result.callId,
+          roomName: result.roomName,
           error: result.error,
         })
 
@@ -264,30 +308,39 @@ export async function POST(request: NextRequest) {
             { $set: { last_contacted_at: new Date(), updated_at: new Date() }, $inc: { total_calls: 1 } }
           )
 
-          const resultWithId = result as typeof result & { id?: string }
-          const vapiCallId = result.callId || resultWithId.id
-          if (vapiCallId) {
+          const voiceCallId = result.voiceCallId || result.callId
+          if (voiceCallId) {
             try {
-              await callsCol.insertOne({
-                lead_id: lead._id,
-                vapi_call_id: vapiCallId,
-                direction: 'outbound',
-                status: 'initiated',
-                customer_number: lead.phone,
-                agent_name: 'Campaign Conductor',
-                campaign_id: campaign._id,
-                triggered_by: 'campaign_bulk',
-                created_at: new Date(),
-                updated_at: new Date(),
-              })
+              await callsCol.updateOne(
+                { voice_call_id: voiceCallId },
+                {
+                  $set: {
+                    lead_id: lead._id.toString(),
+                    lead_name: lead.name || '',
+                    lead_phone: lead.phone,
+                    broker_id: brokerId,
+                    direction: 'outbound',
+                    status: 'initiated',
+                    call_status: 'initiated',
+                    voice_status: result.status || 'dialing',
+                    customer_number: lead.phone,
+                    agent_name: 'Campaign Conductor',
+                    campaign_id: campaign._id.toString(),
+                    triggered_by: 'campaign_bulk',
+                    voice_call_id: voiceCallId,
+                    room_name: result.roomName || voiceCallId,
+                    updated_at: new Date(),
+                  },
+                }
+              )
             } catch (err) {
               console.error(
                 '[CAMPAIGNS BULK] Failed to log call to calls collection:',
                 (err as Error).message,
                 'lead_id:',
                 lead._id.toString(),
-                'vapi_call_id:',
-                vapiCallId
+                'voice_call_id:',
+                voiceCallId
               )
             }
           }

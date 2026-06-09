@@ -32,6 +32,29 @@ export interface ToolEvent {
   occurred_at: Date
 }
 
+export type VoiceProvider = 'gharsoch_voice_runtime' | 'legacy_vapi' | 'manual' | 'unknown' | string
+
+export type VoiceStatus =
+  | 'unknown'
+  | 'queued'
+  | 'room_created'
+  | 'dialing'
+  | 'ringing'
+  | 'in_progress'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+  | 'trunk_missing'
+
+export interface InterventionEvent {
+  type: 'note' | 'escalation' | 'force_end' | 'broker_join_requested' | 'status_change' | string
+  actor_id?: string
+  actor_name?: string
+  note?: string
+  metadata?: Record<string, any>
+  occurred_at: Date
+}
+
 export interface Call {
   _id?: ObjectId
   lead_id: string
@@ -67,7 +90,24 @@ export interface Call {
   call_status: string
   status?: string // Used for UI status/failed
   failure_reason?: string
+  /** Legacy Vapi call id retained during voice-runtime migration for old records. */
   vapi_call_id: string
+  /** Provider-neutral call id. For LiveKit this should be the room/call identifier. */
+  voice_call_id?: string
+  /** LiveKit room name used by the Python voice worker and SIP participant. */
+  room_name?: string
+  /** Optional LiveKit session/job id when the worker reports it. */
+  live_session_id?: string
+  /** Provider that executed the call. */
+  voice_provider?: VoiceProvider
+  /** Provider-neutral voice runtime status. */
+  voice_status?: VoiceStatus
+  /** LiveKit SIP participant id when available. */
+  sip_participant_id?: string | null
+  /** Voice runtime error such as missing trunk, dispatch failure, or worker failure. */
+  voice_error?: string | null
+  /** Broker live-call intervention audit trail. */
+  intervention_events?: InterventionEvent[]
   created_at: Date
   updated_at: Date
 
@@ -86,7 +126,7 @@ export interface Call {
   escalation_reason?: string | null
   /** Structured objection log from call analysis */
   objections_logged?: ObjectionEntry[]
-  /** Every Vapi tool call during this call */
+  /** Every voice/tool call during this call */
   tool_events?: ToolEvent[]
   /** Full Call Insight Agent JSON envelope */
   analysis?: Record<string, any> | null
@@ -122,6 +162,14 @@ export const DEFAULT_CALL: Omit<Call, '_id'> = {
   trai_compliant: true,
   call_status: 'completed',
   vapi_call_id: '',
+  voice_call_id: '',
+  room_name: '',
+  live_session_id: '',
+  voice_provider: 'unknown',
+  voice_status: 'unknown',
+  sip_participant_id: null,
+  voice_error: null,
+  intervention_events: [],
   created_at: new Date(),
   updated_at: new Date(),
 }

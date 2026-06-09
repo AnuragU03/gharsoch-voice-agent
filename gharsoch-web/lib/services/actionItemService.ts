@@ -3,7 +3,7 @@ import { DEFAULT_ACTION_ITEM } from '@/models/ActionItem'
 import type { ActionItem, ActionStatus } from '@/models/ActionItem'
 import { ObjectId } from 'mongodb'
 
-const DB_NAME = 'test'
+const DB_NAME = process.env.MONGODB_DB || 'test'
 const COLLECTION = 'action_items'
 
 export type SerializedActionItem = Omit<

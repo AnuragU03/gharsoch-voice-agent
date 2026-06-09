@@ -17,21 +17,22 @@ const STATE_FILE = path.join(ROOT_DIR, 'auth_state.json');
 const OUT_DIR = path.join(ROOT_DIR, 'screenshots');
 const LOGIN_MODE = process.argv.includes('--login');
 const HEADLESS = process.env.HEADLESS === 'true';
+const BASE_URL = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
 
 const TARGETS = [
   {
     name: 'Fig_5.1.1_Admin_Dashboard',
-    url: 'https://gharsoch.tech/admin',
+    url: `${BASE_URL}/admin`,
     waitFor: 'h1, [data-testid="dashboard"]',
   },
   {
     name: 'Fig_5.2.1_Leads_Table',
-    url: 'https://gharsoch.tech/admin/leads',
+    url: `${BASE_URL}/admin/leads`,
     waitFor: 'table, [data-testid="leads-table"]',
   },
   {
     name: 'Fig_5.2.2_Leads_Kanban',
-    url: 'https://gharsoch.tech/admin/leads',
+    url: `${BASE_URL}/admin/leads`,
     waitFor: 'body',
     afterLoad: async (page) => {
       await page.getByRole('button', { name: /kanban/i }).click({ timeout: 5000 }).catch(() => {});
@@ -40,7 +41,7 @@ const TARGETS = [
   },
   {
     name: 'Fig_5.3.2_Live_Call_Transcript',
-    url: 'https://gharsoch.tech/admin/calls',
+    url: `${BASE_URL}/admin/calls`,
     waitFor: 'table, body',
     afterLoad: async (page) => {
       await page.locator('table tbody tr').first().click({ timeout: 5000 }).catch(() => {});
@@ -74,7 +75,7 @@ async function waitForEnter() {
 async function runLogin() {
   console.log('\n=== LOGIN MODE ===');
   console.log('Browser will open. Sign in to:');
-  console.log(' 1. gharsoch.tech (Google OAuth)');
+  console.log(` 1. ${BASE_URL} (Google OAuth)`);
   console.log(' 2. dashboard.vapi.ai');
   console.log(' 3. portal.azure.com');
   console.log('Use tabs in the same browser window. When finished, return here and press ENTER.\n');
@@ -83,7 +84,7 @@ async function runLogin() {
   const context = await browser.newContext();
   const page = await context.newPage();
 
-  await page.goto('https://gharsoch.tech/auth/signin', {
+  await page.goto(`${BASE_URL}/auth/signin`, {
     waitUntil: 'domcontentloaded',
     timeout: 60000,
   });

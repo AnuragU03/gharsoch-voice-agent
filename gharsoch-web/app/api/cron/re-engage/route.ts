@@ -89,7 +89,7 @@ export async function POST(request: NextRequest) {
         // ── Process G7 leads via reengagerService ─────────────────────────
         for (const lead of g7Batch) {
           try {
-            const result = await checkAndFireReengage(String(lead._id))
+            const result = await checkAndFireReengage(String(lead._id), ctx)
             if (result.ok) {
               triggeredCount++
               lead_details.push({ lead_id: String(lead._id), lead_name: lead.name, status: 'triggered', path: 'g7', call_id: result.call_id })
@@ -142,24 +142,35 @@ export async function POST(request: NextRequest) {
             continue
           }
 
-          const result = await ctx.vapi.triggerCampaignCall(
+          const result = await ctx.voice.triggerCampaignCall(
             { phone: lead.phone, name: lead.name, budget_range: lead.budget_range, location_pref: lead.location_pref, property_type: lead.property_type, notes: lead.notes },
             { campaign_name: 'Dead Lead Re-engagement', script_template: reEngageContext }
           )
 
           if (result.success) {
-            await ctx.db.insertOne('calls', {
-              lead_id: leadId, lead_name: lead.name, lead_phone: lead.phone,
-              agent_name: 'The Re-engager (Legacy)', agent_id: process.env.VAPI_ASSISTANT_OUTBOUND_ID || 'system',
-              campaign_id: 'auto-re-engage', direction: 'outbound', call_type: 're_engagement',
-              duration: 0, disposition: 'queued', call_outcome: 'pending',
-              vapi_call_id: result.callId, created_at: new Date(),
-            })
+            await ctx.db.updateOne(
+              'calls',
+              { voice_call_id: result.voiceCallId || result.callId },
+              {
+                $set: {
+                  lead_id: leadId,
+                  lead_name: lead.name,
+                  lead_phone: lead.phone,
+                  agent_name: 'The Re-engager (Legacy)',
+                  agent_id: 'dead_lead_reengager',
+                  campaign_id: 'auto-re-engage',
+                  call_type: 're_engagement',
+                  disposition: 'queued',
+                  call_outcome: 'pending',
+                  updated_at: new Date(),
+                },
+              }
+            )
             await ctx.db.updateOne('leads', { _id: lead._id }, {
               $set: { last_contacted_at: now, updated_at: now, status: 'contacted' },
             })
             triggeredCount++
-            lead_details.push({ lead_id: leadId, lead_name: lead.name, status: 'triggered', path: 'legacy', vapi_call_id: result.callId })
+            lead_details.push({ lead_id: leadId, lead_name: lead.name, status: 'triggered', path: 'legacy', voice_call_id: result.voiceCallId || result.callId, room_name: result.roomName })
           } else {
             lead_details.push({ lead_id: leadId, lead_name: lead.name, status: 'failed', path: 'legacy', error: result.error })
           }

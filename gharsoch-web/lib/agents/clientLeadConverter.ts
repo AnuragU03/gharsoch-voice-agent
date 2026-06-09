@@ -20,7 +20,7 @@ export async function runClientLeadConverter(clientId: string): Promise<{ runId:
       if (missingFields.length) {
         await ctx.think('decision', `Insufficient info: missing ${missingFields.join(', ')} → rejecting`)
         await ctx.db.updateOne('clients', { _id: client._id }, { $set: { conversion_status: 'rejected', conversion_reason: 'insufficient_info', updated_at: new Date() } })
-        await ctx.act('client_rejected', 'Insufficient info', { client_id: clientId, reason: 'insufficient_info' })
+        await ctx.act('client_rejected', 'Insufficient info', { parameters: { client_id: clientId, reason: 'insufficient_info' } })
         return { 
           rejected: true, 
           reason: 'insufficient_info',
@@ -43,7 +43,7 @@ export async function runClientLeadConverter(clientId: string): Promise<{ runId:
 
       if (!parsed.qualified) {
         await ctx.db.updateOne('clients', { _id: client._id }, { $set: { conversion_status: 'rejected', conversion_reason: parsed.rationale, lead_score: parsed.score, updated_at: new Date() } })
-        await ctx.act('client_rejected', 'Failed qualification', { client_id: clientId, score: parsed.score })
+        await ctx.act('client_rejected', 'Failed qualification', { parameters: { client_id: clientId, score: parsed.score } })
         return { 
           rejected: true, 
           reason: parsed.rationale, 
@@ -94,7 +94,7 @@ export async function runClientLeadConverter(clientId: string): Promise<{ runId:
       const leadId = result.lead_id as ObjectId
 
       await ctx.db.updateOne('clients', { _id: client._id }, { $set: { conversion_status: 'converted', lead_id: leadId, lead_score: parsed.score, updated_at: new Date() } })
-      await ctx.act('lead_created', 'Lead qualified and created', { lead_id: leadId.toString(), client_id: clientId, score: parsed.score })
+      await ctx.act('lead_created', 'Lead qualified and created', { parameters: { lead_id: leadId.toString(), client_id: clientId, score: parsed.score } })
 
       console.log(`[clientLeadConverter] Converted client ${client._id} → lead ${leadId}`)
       console.log(`[clientLeadConverter] Score: ${parsed.score}, has_visit_history: ${!!client.last_visit_type}`)

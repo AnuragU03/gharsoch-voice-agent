@@ -33,6 +33,8 @@ export type HealthStripData = {
   runs24h: number
   callsDialed: number
   openAiTokens: number
+  voiceMinutes: number
+  /** Legacy alias kept until dashboard UI labels are migrated. */
   vapiMinutes: number
   mongoWrites: number
   systemStatus: string
@@ -47,6 +49,8 @@ export type EnrichedMatchDetail = {
   location?: string
   score?: number
   rationale?: string
+  voice_call_id?: string
+  room_name?: string
   vapi_call_id?: string
   status?: string
 }
@@ -116,6 +120,41 @@ function safeNumber(value: unknown) {
   return typeof value === 'number' && Number.isFinite(value) ? value : 0
 }
 
+function compactUniqueStrings(values: unknown[]) {
+  return Array.from(new Set(values
+    .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+    .map((value) => value.trim())))
+}
+
+function extractRunCallIdentityCandidates(run: Pick<AgentExecutionTrace, 'input_data' | 'output_data'>) {
+  const input = run.input_data || {}
+  const output = run.output_data || {}
+  return compactUniqueStrings([
+    input.call_id,
+    input.voice_call_id,
+    input.voiceCallId,
+    input.room_name,
+    input.roomName,
+    input.vapi_call_id,
+    output.callId,
+    output.call_id,
+    output.voice_call_id,
+    output.voiceCallId,
+    output.room_name,
+    output.roomName,
+    output.vapi_call_id,
+  ])
+}
+
+function buildCallLookupConditions(callIds: string[]) {
+  return callIds.flatMap((callId) => [
+    { voice_call_id: callId },
+    { room_name: callId },
+    { live_session_id: callId },
+    { vapi_call_id: callId },
+  ])
+}
+
 function extractKbHits(run: Pick<AgentExecutionTrace, 'actions'>) {
   return run.actions.filter((action) => action.action_type.toLowerCase().includes('kb')).length
 }
@@ -137,7 +176,7 @@ function extractOpenAiTokens(run: Pick<AgentExecutionTrace, 'actions'>) {
   }, 0)
 }
 
-function extractVapiMinutes(run: Pick<AgentExecutionTrace, 'actions'>) {
+function extractVoiceMinutes(run: Pick<AgentExecutionTrace, 'actions'>) {
   const totalSeconds = run.actions.reduce((total, action) => {
     const result = action.result || {}
     const seconds =
@@ -169,8 +208,17 @@ function extractCallsDialed(run: Pick<AgentExecutionTrace, 'actions' | 'output_d
 
   return run.actions.filter((action) => {
     const type = action.action_type.toLowerCase()
-    if (!type.includes('vapi')) return false
-    return Boolean(action.result?.callId || action.result?.vapi_call_id || action.parameters?.phone)
+    if (!type.includes('voice') && !type.includes('vapi')) return false
+    return Boolean(
+      action.result?.callId ||
+      action.result?.call_id ||
+      action.result?.voiceCallId ||
+      action.result?.voice_call_id ||
+      action.result?.roomName ||
+      action.result?.room_name ||
+      action.result?.vapi_call_id ||
+      action.parameters?.phone
+    )
   }).length
 }
 
@@ -221,34 +269,28 @@ async function enrichRuns(rawRuns: AgentExecutionTrace[]): Promise<AgentDashboar
       propertyIds.add(propertyId)
     }
 
-    const callId =
-      typeof run.input_data?.call_id === 'string'
-        ? run.input_data.call_id
-        : typeof run.output_data?.callId === 'string'
-          ? run.output_data.callId
-          : typeof run.output_data?.call_id === 'string'
-            ? run.output_data.call_id
-            : undefined
-    if (callId) {
-      callIds.add(callId)
-    }
+    extractRunCallIdentityCandidates(run).forEach((callId) => callIds.add(callId))
   })
 
   const [clientsMap, leadsMap, propertiesMap, callsMap] = await Promise.all([
-    fetchEntityMap('clients', [...clientIds], { name: 1 }),
-    fetchEntityMap('leads', [...clientIds], { name: 1 }),
-    fetchEntityMap('properties', [...propertyIds], { title: 1, builder_name: 1, builder: 1, location: 1 }),
+    fetchEntityMap('clients', Array.from(clientIds), { name: 1 }),
+    fetchEntityMap('leads', Array.from(clientIds), { name: 1 }),
+    fetchEntityMap('properties', Array.from(propertyIds), { title: 1, builder_name: 1, builder: 1, location: 1 }),
     (async () => {
       if (callIds.size === 0) {
         return {} as Record<string, any>
       }
 
       const calls = await getCollection('calls')
-      const docs = await calls
+      const callLookupConditions = buildCallLookupConditions(Array.from(callIds))
+      const docs = callLookupConditions.length > 0 ? await calls
         .find(
-          { vapi_call_id: { $in: [...callIds] } },
+          { $or: callLookupConditions },
           {
             projection: {
+              voice_call_id: 1,
+              room_name: 1,
+              live_session_id: 1,
               vapi_call_id: 1,
               transcript: 1,
               recording_url: 1,
@@ -258,12 +300,13 @@ async function enrichRuns(rawRuns: AgentExecutionTrace[]): Promise<AgentDashboar
             },
           }
         )
-        .toArray()
+        .toArray() : []
 
       return docs.reduce<Record<string, any>>((acc, doc: any) => {
-        if (doc.vapi_call_id) {
-          acc[String(doc.vapi_call_id)] = doc
-        }
+        compactUniqueStrings([doc.voice_call_id, doc.room_name, doc.live_session_id, doc.vapi_call_id])
+          .forEach((callId) => {
+            acc[callId] = doc
+          })
         return acc
       }, {})
     })(),
@@ -298,15 +341,8 @@ async function enrichRuns(rawRuns: AgentExecutionTrace[]): Promise<AgentDashboar
       }
     }
 
-    const linkedCallId =
-      typeof run.input_data?.call_id === 'string'
-        ? run.input_data.call_id
-        : typeof output_data?.callId === 'string'
-          ? output_data.callId
-          : typeof output_data?.call_id === 'string'
-            ? output_data.call_id
-            : undefined
-    const linkedCall = linkedCallId ? callsMap[linkedCallId] : null
+    const linkedCallIds = extractRunCallIdentityCandidates({ input_data: run.input_data, output_data })
+    const linkedCall = linkedCallIds.map((callId) => callsMap[callId]).find(Boolean) || null
 
     if (linkedCall) {
       const nextOutput = output_data || {}
@@ -455,7 +491,7 @@ export async function getAgentSummaries(): Promise<AgentDashboardSummary[]> {
     }
   })
 
-  return [...grouped.values()].map((summary) => ({
+  return Array.from(grouped.values()).map((summary) => ({
     agent_id: summary.agent_id,
     agent_name: summary.agent_name,
     last_run_at: summary.last_run_at,
@@ -586,7 +622,7 @@ export async function getHealthStrip(): Promise<HealthStripData> {
   const runs24h = runs.length
   const callsDialed = runs.reduce((total, run) => total + extractCallsDialed(run), 0)
   const openAiTokens = runs.reduce((total, run) => total + extractOpenAiTokens(run), 0)
-  const vapiMinutes = Number(runs.reduce((total, run) => total + extractVapiMinutes(run), 0).toFixed(1))
+  const voiceMinutes = Number(runs.reduce((total, run) => total + extractVoiceMinutes(run), 0).toFixed(1))
   const mongoWrites = runs.reduce((total, run) => total + extractMongoWrites(run), 0)
   const systemStatus = runs24h === 0 ? 'Idle' : runs.some((run) => isFailureStatus(run.status)) ? 'Attention' : 'Healthy'
 
@@ -594,7 +630,8 @@ export async function getHealthStrip(): Promise<HealthStripData> {
     runs24h,
     callsDialed,
     openAiTokens,
-    vapiMinutes,
+    voiceMinutes,
+    vapiMinutes: voiceMinutes,
     mongoWrites,
     systemStatus,
   }

@@ -31,7 +31,7 @@ export async function POST(request: NextRequest) {
     const lang = (lead as any).preferred_language || 'en' // default to 'en' if not set
 
     const client = await clientPromise
-    const db = client.db('test')
+    const db = client.db(process.env.MONGODB_DB || 'test')
     
     // Fetch broker (broker_id may be user._id or brokerage_id)
     let broker = await db.collection('users').findOne({ _id: new ObjectId(broker_id) })

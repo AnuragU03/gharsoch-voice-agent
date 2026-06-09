@@ -3,7 +3,7 @@ import { DEFAULT_PAYMENT } from '@/models/Payment'
 import type { Payment, PaymentStatus } from '@/models/Payment'
 import { ObjectId } from 'mongodb'
 
-const DB_NAME = 'test'
+const DB_NAME = process.env.MONGODB_DB || 'test'
 const COLLECTION = 'payments'
 
 export type SerializedPayment = Omit<

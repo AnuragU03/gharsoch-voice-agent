@@ -11,6 +11,7 @@ export interface CalendarEventInput {
   notes?: string
   lead_id: string
   scheduled_at: Date
+  duration_minutes?: number
 }
 
 export interface CalendarEventResult {
@@ -22,12 +23,12 @@ export interface CalendarEventResult {
 
 function getEventBody(input: CalendarEventInput) {
   const start = new Date(input.scheduled_at)
-  // Assuming 1 hour default duration for site visit / appointment
-  const end = new Date(start.getTime() + 60 * 60 * 1000)
+  const durationMinutes = Number(input.duration_minutes || 60)
+  const end = new Date(start.getTime() + durationMinutes * 60 * 1000)
 
   return {
     summary: `${input.lead_name} — ${input.property_title || 'Site Visit'}`,
-    description: `Lead: ${input.lead_name}\nPhone: ${input.lead_phone}\nProperty: ${input.property_title} @ ${input.property_location}\nBroker: ${input.broker_name}\nNotes: ${input.notes || ''}\n\nGharSoch lead: https://gharsoch.tech/leads/${input.lead_id}`,
+    description: `Lead: ${input.lead_name}\nPhone: ${input.lead_phone}\nProperty: ${input.property_title} @ ${input.property_location}\nBroker: ${input.broker_name}\nNotes: ${input.notes || ''}\n\nGharSoch lead: ${process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'}/leads/${input.lead_id}`,
     start: { dateTime: start.toISOString(), timeZone: 'Asia/Kolkata' },
     end: { dateTime: end.toISOString(), timeZone: 'Asia/Kolkata' },
     reminders: { useDefault: false, overrides: [{ method: 'popup', minutes: 60 }] }
@@ -80,7 +81,8 @@ export async function updateCalendarEvent(broker_id: string, event_id: string, p
     
     if (patch.scheduled_at) {
       const start = new Date(patch.scheduled_at)
-      const end = new Date(start.getTime() + 60 * 60 * 1000)
+      const durationMinutes = Number(patch.duration_minutes || 60)
+      const end = new Date(start.getTime() + durationMinutes * 60 * 1000)
       requestBody.start = { dateTime: start.toISOString(), timeZone: 'Asia/Kolkata' }
       requestBody.end = { dateTime: end.toISOString(), timeZone: 'Asia/Kolkata' }
     }

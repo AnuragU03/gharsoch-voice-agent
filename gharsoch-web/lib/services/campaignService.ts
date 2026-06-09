@@ -3,7 +3,7 @@ import type { Campaign, CampaignStatus } from '@/models/Campaign'
 import { ObjectId } from 'mongodb'
 import { runCampaignConductor } from '@/lib/agents/campaignConductor'
 
-const DB_NAME = 'test'
+const DB_NAME = process.env.MONGODB_DB || 'test'
 const COLLECTION = 'campaigns'
 
 export type SerializedCampaign = Omit<

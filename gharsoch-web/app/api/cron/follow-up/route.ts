@@ -111,8 +111,7 @@ async function handleFollowupCron(request: NextRequest) {
           console.log(
             '[FOLLOWUP CRON] Calling lead',
             lead._id?.toString?.() || String(lead._id),
-            'with REMINDER assistant',
-            process.env.VAPI_ASSISTANT_REMINDER_ID?.substring(0, 8),
+            'through voice runtime',
           )
 
           const callsCol = await getCollection('calls')
@@ -171,7 +170,7 @@ async function handleFollowupCron(request: NextRequest) {
             { sort: { created_at: -1 } }
           )
 
-          const result = await ctx.vapi.triggerCallbackCall({
+          const result = await ctx.voice.triggerCallbackCall({
             phone: lead.phone,
             name: lead.name,
             variables: {
@@ -190,26 +189,29 @@ async function handleFollowupCron(request: NextRequest) {
           if (result.success) {
             await ctx.act('outbound_call_trigger', `Triggered follow-up call for ${lead.name}`, {
               parameters: { lead_id: leadEvaluation.lead_id, phone: lead.phone },
-              result: { vapi_call_id: result.callId, call_triggered: true },
+              result: { voice_call_id: result.voiceCallId || result.callId, room_name: result.roomName, call_triggered: true },
             })
 
-            await ctx.db.insertOne('calls', {
-              lead_id: leadEvaluation.lead_id,
-              lead_name: lead.name,
-              lead_phone: lead.phone,
-              agent_name: 'Follow-Up Callback',
-              agent_id: process.env.VAPI_ASSISTANT_CALLBACK_ID || process.env.VAPI_ASSISTANT_REMINDER_ID || 'system',
-              campaign_id: 'auto-follow-up',
-              direction: 'outbound',
-              call_type: 'follow_up_callback',
-              matched_property_id: inheritedPropertyId || null,
-              matched_property_title: inheritedPropertyTitle || inheritedProperty?.title || null,
-              duration: 0,
-              disposition: 'queued',
-              call_outcome: 'pending',
-              vapi_call_id: result.callId,
-              created_at: new Date(),
-            })
+            await ctx.db.updateOne(
+              'calls',
+              { voice_call_id: result.voiceCallId || result.callId },
+              {
+                $set: {
+                  lead_id: leadEvaluation.lead_id,
+                  lead_name: lead.name,
+                  lead_phone: lead.phone,
+                  agent_name: 'Follow-Up Callback',
+                  agent_id: 'follow_up_agent',
+                  campaign_id: 'auto-follow-up',
+                  call_type: 'follow_up_callback',
+                  matched_property_id: inheritedPropertyId || null,
+                  matched_property_title: inheritedPropertyTitle || inheritedProperty?.title || null,
+                  disposition: 'queued',
+                  call_outcome: 'pending',
+                  updated_at: new Date(),
+                },
+              }
+            )
 
             await ctx.db.updateOne(
               'leads',
@@ -231,18 +233,18 @@ async function handleFollowupCron(request: NextRequest) {
           } else {
             await ctx.act('outbound_call_trigger', `Failed to trigger follow-up call for ${lead.name}`, {
               parameters: { lead_id: leadEvaluation.lead_id, phone: lead.phone },
-              error: 'VAPI call trigger failed',
+              error: result.error || 'voice call trigger failed',
             })
 
             lead_details.push({
               lead_id: leadEvaluation.lead_id,
               lead_name: lead.name,
               status: 'failed',
-              reason: 'VAPI call trigger failed',
+              reason: result.error || 'voice call trigger failed',
             })
           }
 
-          // Delay slightly between calls to avoid hitting Vapi rate limits
+          // Delay slightly between calls to avoid hitting voice runtime rate limits
           await new Promise((resolve) => setTimeout(resolve, 1000))
         }
 

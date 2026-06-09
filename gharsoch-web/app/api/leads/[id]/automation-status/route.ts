@@ -16,7 +16,7 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
     }
     
     const client = await clientPromise
-    const db = client.db('test')
+    const db = client.db(process.env.MONGODB_DB || 'test')
     
     const lead = await db.collection('leads').findOne({ _id: new ObjectId(params.id), broker_id: brokerId })
     if (!lead) {

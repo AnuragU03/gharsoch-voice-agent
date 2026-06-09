@@ -217,3 +217,8 @@ uploads/
 archives/
 gharsoch-web/uploads/
 gharsoch-web/archives/
+
+# Local dev/debug artifacts (not for VCS)
+scratch_*.js
+ui_audit_shots/
+.claude/

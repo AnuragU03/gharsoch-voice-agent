@@ -45,7 +45,7 @@ export default async function CustomerDetailPage({ params }: { params: { id: str
 
   try {
     const client = await (await import('@/lib/mongodb')).default
-    const callsData = await client.db('test').collection('calls').find({ lead_id: params.id, superseded: { $ne: true } }).sort({ created_at: -1 }).limit(10).toArray()
+    const callsData = await client.db(process.env.MONGODB_DB || 'test').collection('calls').find({ lead_id: params.id, superseded: { $ne: true } }).sort({ created_at: -1 }).limit(10).toArray()
     initialCalls = callsData.map((c: any) => ({
       ...c,
       _id: String(c._id),

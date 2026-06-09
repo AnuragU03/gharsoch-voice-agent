@@ -158,26 +158,8 @@ async function bookAppointment(payload: VoiceToolPayload) {
     )
   }
 
-  const broker = await getBroker(db, broker_id)
-  if (broker && lead.phone) {
-    const serializedBroker = { ...broker, _id: String(broker._id) } as any
-    const lang = normalizeLanguage(lead.preferred_language)
-    const messageText = whatsappService.renderAppointmentConfirmation(lead as any, appointment as any, serializedBroker, lang)
-    const apptId = String(appointment._id)
-    const scheduledIso = new Date(appointment.scheduled_at as any).toISOString()
-    await whatsappService.sendWhatsapp({
-      lead_id,
-      broker_id: String(broker_id || ''),
-      call_id: call_doc_id || undefined,
-      appointment_id: apptId,
-      message_type: 'appointment_confirmation',
-      message_text: messageText,
-      language: lang,
-      to_phone: lead.phone,
-      // Send the confirmation for a given appointment+time at most once.
-      idempotency_key: `appointment_confirmation:${apptId}:${scheduledIso}`,
-    })
-  }
+  // WhatsApp confirmation is sent centrally by appointmentService.create (idempotent),
+  // so both the manual and voice booking paths behave identically. No send here.
 
   return {
     status: 'confirmed',

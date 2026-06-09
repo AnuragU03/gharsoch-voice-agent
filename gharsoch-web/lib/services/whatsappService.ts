@@ -39,6 +39,15 @@ export interface SendWhatsappResult {
  */
 const TRANSACTIONAL_TYPES = new Set<WhatsappMessageType>(['appointment_confirmation', 'reschedule', 'callback_ack'])
 
+/** Map a lead's free-form preferred_language to a supported template language. */
+export function resolveWhatsappLanguage(value: any): WhatsappLanguage {
+  const l = String(value || '').toLowerCase()
+  if (l === 'hi' || l === 'hindi') return 'hi'
+  if (l === 'en' || l === 'english') return 'en'
+  if (l === 'mr' || l === 'marathi' || l === 'marathi_hinglish') return 'marathi_hinglish'
+  return 'hinglish'
+}
+
 export const whatsappService = {
   async sendWhatsapp(input: SendWhatsappInput): Promise<SendWhatsappResult> {
     const mode = (process.env.WHATSAPP_MODE as WhatsappMode) || 'dry_run'

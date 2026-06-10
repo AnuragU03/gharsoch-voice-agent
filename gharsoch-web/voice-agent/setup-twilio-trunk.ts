@@ -43,9 +43,19 @@ async function main() {
 
   const sip = new SipClient(normalizeHost(LIVEKIT_URL!), LIVEKIT_API_KEY!, LIVEKIT_API_SECRET!)
 
+  // Idempotent: remove any previous trunks with this name so re-running doesn't
+  // pile up duplicates (only one can be in .env at a time anyway).
+  const TRUNK_NAME = 'gharsoch-twilio-outbound'
+  for (const t of (await sip.listSipOutboundTrunk()) as any[]) {
+    if (t.name === TRUNK_NAME) {
+      await sip.deleteSipTrunk(t.sipTrunkId).catch(() => {})
+      console.log('removed old trunk', t.sipTrunkId)
+    }
+  }
+
   console.log('Creating LiveKit outbound trunk → Twilio (%s)…', TWILIO_SIP_TERMINATION_URI)
   const trunk = await sip.createSipOutboundTrunk(
-    'gharsoch-twilio-outbound',
+    TRUNK_NAME,
     TWILIO_SIP_TERMINATION_URI!,
     [TWILIO_CALLER_NUMBER!],
     {

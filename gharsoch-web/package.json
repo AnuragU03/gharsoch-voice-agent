@@ -20,7 +20,8 @@
     "voice:agent:start": "tsx voice-agent/index.ts start",
     "voice:trunk": "tsx voice-agent/setup-twilio-trunk.ts",
     "voice:test": "tsx voice-agent/test-browser-call.ts",
-    "voice:call": "tsx voice-agent/test-phone-call.ts"
+    "voice:call": "tsx voice-agent/test-phone-call.ts",
+    "voice:trunk:sip": "tsx voice-agent/setup-sip-trunk.ts"
   },
   "dependencies": {
     "@auth/mongodb-adapter": "^3.11.2",

@@ -81,13 +81,14 @@ export const AGENT_GOODBYE_PHRASES = [
   'namaste', 'namaskar', 'नमस्ते', 'नमस्कार',
 ]
 
+// Only UNAMBIGUOUS goodbyes — words like "ठीक"/"accha"/"okay"/"nahi" are normal
+// mid-conversation acknowledgements ("मैं ठीक हूं" = "I'm fine"), so matching them
+// would hang up live calls. The LLM's own end_call handles real closings; this is
+// just a deterministic backstop for clear sign-offs.
 export const CUSTOMER_GOODBYE_PHRASES = [
-  'theek hai', 'ठीक है', 'accha', 'अच्छा', 'bye', 'okay bye',
-  'haan theek hai', 'chalega', 'चलेगा', 'bas', 'बस',
-  'ho gaya', 'nahi', 'no', 'kuch nahi', 'thanks', 'thank you',
-  'okay', 'ok', 'dhanyawad', 'धन्यवाद', 'shukriya',
-  'बरं', 'चालेल', 'नाही', 'होय', 'ठीक',
-  'goodbye', 'take care',
+  'bye', 'good bye', 'goodbye', 'bye bye', 'okay bye', 'ok bye',
+  'theek hai bye', 'alvida', 'अलविदा',
+  'thank you bye', 'bye thank you',
 ]
 
 /** Only rooms with these prefixes are handled — protects unrelated rooms in a shared LiveKit project. */

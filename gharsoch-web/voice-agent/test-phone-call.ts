@@ -5,20 +5,27 @@
  * Prereq: the worker must be running in another terminal → npm run voice:agent
  *         and SIP_OUTBOUND_TRUNK_ID must be set in .env.
  *
- * Run:  npx tsx voice-agent/test-phone-call.ts +91XXXXXXXXXX "Your Name" reengage
- *       (or: npm run voice:call -- +91XXXXXXXXXX "Your Name" reengage)
+ * Run:  npx tsx voice-agent/test-phone-call.ts +91XXXXXXXXXX "Your Name" reengage [--wait]
+ *       (or: npm run voice:call -- +91XXXXXXXXXX "Your Name" reengage --wait)
  *
  * It creates a call row + LiveKit room, dials your number through Twilio, and the
  * running worker auto-joins the room and starts talking. Transcript + tool events
  * land on the call record (visible in Call Logs / Call Review).
+ *
+ * --wait : block until the carrier answers/rejects and print the REAL result
+ *          (e.g. "403 Forbidden") instead of the optimistic "dialing". Use this
+ *          to diagnose why a call isn't connecting.
  */
 import 'dotenv/config'
 import { triggerOutboundCall } from '@/lib/voiceRuntime'
 
 async function main() {
-  const customerPhone = process.argv[2]
-  const customerName = process.argv[3] || 'Test Customer'
-  const callType = process.argv[4] || 'reengage'
+  const args = process.argv.slice(2)
+  const wait = args.includes('--wait')
+  const positional = args.filter((a) => a !== '--wait')
+  const customerPhone = positional[0]
+  const customerName = positional[1] || 'Test Customer'
+  const callType = positional[2] || 'reengage'
 
   if (!customerPhone) {
     console.error('Usage: npm run voice:call -- +91XXXXXXXXXX "Your Name" [reengage|matchmaker|follow_up_callback|appointment_reminder|campaign]')
@@ -29,26 +36,31 @@ async function main() {
     process.exit(1)
   }
 
-  console.log(`Dialing ${customerPhone} (${customerName}) as call_type=${callType} …`)
-  const result = await triggerOutboundCall({
-    customerPhone,
-    customerName,
-    callType,
-    metadata: {
-      customer_name: customerName,
-      customer_phone: customerPhone,
-      call_purpose: callType,
-      call_type: callType,
+  console.log(`Dialing ${customerPhone} (${customerName}) as call_type=${callType}${wait ? ' [waiting for answer/rejection]' : ''} …`)
+  const result = await triggerOutboundCall(
+    {
+      customerPhone,
+      customerName,
+      callType,
+      metadata: {
+        customer_name: customerName,
+        customer_phone: customerPhone,
+        call_purpose: callType,
+        call_type: callType,
+      },
     },
-  })
+    { waitUntilAnswered: wait }
+  )
 
   console.log('\nResult:')
   console.log(JSON.stringify(result, null, 2))
-  if (result.success) {
-    console.log(`\n✓ Dialing. Your phone should ring shortly. Room: ${result.roomName}`)
-    console.log('  Watch the worker terminal for the agent joining + transcript.')
+  if (result.success && wait) {
+    console.log(`\n✓ ANSWERED — the call connected. Room: ${result.roomName}`)
+  } else if (result.success) {
+    console.log(`\n✓ Dialing handed to carrier. Your phone should ring shortly. Room: ${result.roomName}`)
+    console.log('  (Add --wait to see whether the carrier actually accepts the call.)')
   } else {
-    console.log(`\n✗ Not dialed: ${result.status} — ${result.error}`)
+    console.log(`\n✗ Not connected: ${result.status} — ${result.error}`)
   }
   process.exit(0)
 }

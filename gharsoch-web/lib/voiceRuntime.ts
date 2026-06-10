@@ -187,7 +187,7 @@ async function updateCallRecord(roomName: string, patch: Record<string, any>) {
 
 export async function triggerOutboundCall(
   params: TriggerVoiceCallParams,
-  opts?: { logHook?: VoiceLogHook }
+  opts?: { logHook?: VoiceLogHook; waitUntilAnswered?: boolean }
 ): Promise<VoiceCallResponse> {
   const endpoint = 'livekit:sip:createSipParticipant'
   const roomName = buildRoomName(params)
@@ -278,7 +278,10 @@ export async function triggerOutboundCall(
           call_doc_id: callDocId,
           voice_call_id: roomName,
         }),
-        waitUntilAnswered: false,
+        // Production default: return as soon as the dial is handed off (fire-and-forget).
+        // Diagnostic mode: wait for the SIP dialog to answer/reject so the real result
+        // (e.g. a 403 from the carrier) surfaces instead of an optimistic "dialing".
+        waitUntilAnswered: opts?.waitUntilAnswered === true,
       }
     ) as SIPParticipantInfo
 

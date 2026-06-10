@@ -29,11 +29,14 @@ export interface ToolDeps {
 }
 
 async function callBusinessTool(deps: ToolDeps, toolName: string, args: Record<string, any>): Promise<string> {
+  // gpt-4o-mini frequently sends null for omitted optional fields — drop them so
+  // downstream business logic sees clean, absent values.
+  const cleanArgs = Object.fromEntries(Object.entries(args || {}).filter(([, v]) => v !== null && v !== undefined))
   try {
     const result = await dispatchVoiceTool({
       toolCallId: shortuuid(),
       toolName,
-      args,
+      args: cleanArgs,
       metadata: deps.metadata,
       voiceCallId: deps.voiceCallId,
       roomName: deps.roomName,
@@ -60,11 +63,11 @@ export function buildTools(deps: ToolDeps): llm.ToolContext {
         'Book a site-visit/office appointment. Call ONLY AFTER the customer explicitly agrees to a specific day and time. ' +
         'Provide preferred_date (e.g. "2026-06-12" or "Saturday") and preferred_time (e.g. "11 AM"), or scheduled_at as ISO datetime.',
       parameters: z.object({
-        scheduled_at: z.string().optional().describe('ISO datetime if known, e.g. 2026-06-12T11:00:00+05:30'),
-        preferred_date: z.string().optional().describe('Date the customer confirmed, e.g. "2026-06-12" or "kal" resolved to a date'),
-        preferred_time: z.string().optional().describe('Time the customer confirmed, e.g. "11 AM"'),
-        slot_chosen: z.string().optional().describe('The slot in the customer\'s words, e.g. "Saturday 11 baje"'),
-        notes: z.string().optional().describe('Extra booking context'),
+        scheduled_at: z.string().nullish().describe('ISO datetime if known, e.g. 2026-06-12T11:00:00+05:30'),
+        preferred_date: z.string().nullish().describe('Date the customer confirmed, e.g. "2026-06-12" or "kal" resolved to a date'),
+        preferred_time: z.string().nullish().describe('Time the customer confirmed, e.g. "11 AM"'),
+        slot_chosen: z.string().nullish().describe('The slot in the customer\'s words, e.g. "Saturday 11 baje"'),
+        notes: z.string().nullish().describe('Extra booking context'),
       }),
       execute: async (args) => {
         const result = await callBusinessTool(deps, 'book_appointment', args)
@@ -75,7 +78,7 @@ export function buildTools(deps: ToolDeps): llm.ToolContext {
     check_availability: llm.tool({
       description: 'Check which appointment slots are free for a given day BEFORE proposing times to the customer.',
       parameters: z.object({
-        preferred_day: z.string().optional().describe('Day to check, e.g. "tomorrow", "Saturday", "2026-06-12"'),
+        preferred_day: z.string().nullish().describe('Day to check, e.g. "tomorrow", "Saturday", "2026-06-12"'),
       }),
       execute: async (args) => callBusinessTool(deps, 'check_availability', args),
     }),
@@ -86,7 +89,7 @@ export function buildTools(deps: ToolDeps): llm.ToolContext {
         '(e.g. "abhi busy hoon, shaam ko call karo").',
       parameters: z.object({
         callback_time: z.string().describe('When to call back, in the customer\'s words, e.g. "shaam 6 baje", "kal subah"'),
-        notes: z.string().optional(),
+        notes: z.string().nullish(),
       }),
       execute: async (args) => callBusinessTool(deps, 'request_callback', args),
     }),
@@ -94,7 +97,7 @@ export function buildTools(deps: ToolDeps): llm.ToolContext {
     mark_wrong_number: llm.tool({
       description:
         'Call when the person says it is a wrong number or they are NOT the intended customer. Logs it and ends the call.',
-      parameters: z.object({ notes: z.string().optional() }),
+      parameters: z.object({ notes: z.string().nullish() }),
       execute: async (args) => {
         const result = await callBusinessTool(deps, 'mark_wrong_number', args)
         deps.hangup(3)
@@ -108,7 +111,7 @@ export function buildTools(deps: ToolDeps): llm.ToolContext {
         'Logs DNC and ends the call after ONE apology. Do NOT keep arguing.',
       parameters: z.object({
         dispute_type: z.string().describe('e.g. privacy_complaint, legal_threat, police_threat'),
-        notes: z.string().optional(),
+        notes: z.string().nullish(),
       }),
       execute: async (args) => {
         await callBusinessTool(deps, 'handle_dispute', {
@@ -128,7 +131,7 @@ export function buildTools(deps: ToolDeps): llm.ToolContext {
         'Call when the customer says they ALREADY visited the office / booked / are dealing with the agency, so you do not re-pitch.',
       parameters: z.object({
         status: z.string().describe('e.g. already_visited, already_booked, already_met'),
-        notes: z.string().optional(),
+        notes: z.string().nullish(),
       }),
       execute: async (args) => {
         await callBusinessTool(deps, 'acknowledge_existing_customer', args)
@@ -145,11 +148,11 @@ export function buildTools(deps: ToolDeps): llm.ToolContext {
       parameters: z.object({
         summary: z.string().describe('1-2 sentence summary of what was discussed'),
         outcome: z.string().describe('Provisional outcome'),
-        budget: z.string().optional(),
-        preferred_location: z.string().optional(),
-        property_type: z.string().optional(),
-        timeline: z.string().optional(),
-        notes: z.string().optional(),
+        budget: z.string().nullish(),
+        preferred_location: z.string().nullish(),
+        property_type: z.string().nullish(),
+        timeline: z.string().nullish(),
+        notes: z.string().nullish(),
       }),
       execute: async (args) => callBusinessTool(deps, 'save_conversation_summary', args),
     }),
@@ -160,7 +163,7 @@ export function buildTools(deps: ToolDeps): llm.ToolContext {
         `Outcome must be one of: ${VALID_OUTCOMES.join(', ')}.`,
       parameters: z.object({
         outcome: z.enum(VALID_OUTCOMES as unknown as [string, ...string[]]),
-        notes: z.string().optional().describe('Brief conversation summary'),
+        notes: z.string().nullish().describe('Brief conversation summary'),
       }),
       execute: async (args) => {
         const result = await callBusinessTool(deps, 'log_call_outcome', args)

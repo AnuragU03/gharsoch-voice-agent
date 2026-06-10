@@ -33,7 +33,7 @@ import {
   CONVERSATION_INACTIVITY_TIMEOUT_SECONDS,
   CUSTOMER_GOODBYE_PHRASES,
   DEFAULT_LANGUAGE,
-  GREETINGS,
+  GREETING_TEXTS,
   INACTIVITY_WATCHDOG_INTERVAL_SECONDS,
   MANAGED_ROOM_PREFIXES,
   MAX_CALL_DURATION_SECONDS,
@@ -190,12 +190,14 @@ export default defineAgent({
     const callStart = Date.now()
     await markCallActive(roomName)
 
-    // Agent speaks first — language-aware greeting; the pitch comes on the next turn.
-    const greeting = (GREETINGS[preferredLanguage] || GREETINGS[DEFAULT_LANGUAGE]!)
+    // Agent speaks first — DETERMINISTIC greeting via say() (no LLM, no tools on
+    // turn 1). The model only engages once the customer actually replies, which
+    // stops weak models from logging an outcome / hanging up before the call begins.
+    const greeting = (GREETING_TEXTS[preferredLanguage] || GREETING_TEXTS[DEFAULT_LANGUAGE]!)
       .replace('{customer_name}', customerName)
       .replace('{broker_name}', brokerName)
       .replace('{agency_name}', agencyName)
-    session.generateReply({ instructions: greeting })
+    session.say(greeting, { addToChatCtx: true })
 
     // ── Transcript forwarding + goodbye auto-end ──────────────────────────
     let lastActivity = Date.now()

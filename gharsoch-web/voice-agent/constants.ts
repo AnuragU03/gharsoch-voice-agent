@@ -15,6 +15,19 @@ export const SUPPORTED_LANGUAGES: Record<string, string> = {
   unknown: 'Auto-detect',
 }
 
+/**
+ * Spoken greeting text per language (NOT an LLM instruction). Used with
+ * session.say() so the first turn is deterministic — the LLM is not invoked for
+ * the greeting, which prevents weak models from running tools / wrapping up the
+ * call before the customer has even spoken.
+ */
+export const GREETING_TEXTS: Record<string, string> = {
+  'hi-IN': 'हैलो {customer_name} जी! मैं {broker_name} बोल रहा हूँ, {agency_name} से। कैसे हैं आप?',
+  'mr-IN': 'हॅलो {customer_name} जी! मी {broker_name} बोलतोय, {agency_name} कडून. कसे आहात तुम्ही?',
+  'en-IN': 'Hello {customer_name}! This is {broker_name} from {agency_name}. How are you doing?',
+  'hi-EN': 'हैलो {customer_name} जी! मैं {broker_name} बोल रहा हूँ, {agency_name} से। कैसे हैं आप?',
+}
+
 /** Greeting instruction per language. {customer_name}/{broker_name}/{agency_name} filled at runtime. */
 export const GREETINGS: Record<string, string> = {
   'hi-IN':

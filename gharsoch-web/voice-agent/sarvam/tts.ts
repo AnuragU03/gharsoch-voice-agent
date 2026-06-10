@@ -162,12 +162,33 @@ export class SarvamChunkedStream extends tts.ChunkedStream {
 
     const reader = (resp.body as ReadableStream<Uint8Array>).getReader()
     let first = true
+    let receivedAny = false
     let leftover: Uint8Array<ArrayBufferLike> = new Uint8Array(0)
 
+    // Sarvam's streaming endpoint sends all audio then sometimes leaves the HTTP
+    // connection idle instead of closing it — which would stall the agent until
+    // the framework's 10s read-idle timeout. Once audio has started arriving,
+    // treat ~1.8s of silence as end-of-audio and close cleanly.
+    const IDLE_MS = 1800
+
     while (true) {
-      const { done, value } = await reader.read()
+      const readPromise = reader.read()
+      const result: ReadableStreamReadResult<Uint8Array> | { idle: true } = receivedAny
+        ? await Promise.race([
+            readPromise,
+            new Promise<{ idle: true }>((r) => setTimeout(() => r({ idle: true }), IDLE_MS)),
+          ])
+        : await readPromise
+
+      if ('idle' in result) {
+        await reader.cancel().catch(() => {})
+        break
+      }
+
+      const { done, value } = result
       if (done) break
       if (!value || value.length === 0) continue
+      receivedAny = true
 
       let chunk = value
       // Strip a WAV/RIFF header if the very first chunk carries one

@@ -1,0 +1,332 @@
+/**
+ * index.ts — GharSoch voice agent worker entrypoint (TS port of entrypoint.py + run_agent.py).
+ *
+ * Pipeline: Silero VAD → Sarvam Saaras STT → GPT-4o-mini (or Sarvam LLM) → Sarvam Bulbul TTS.
+ * Runs as a separate process IN THIS REPO and imports GharSoch services directly:
+ *   npx tsx voice-agent/index.ts dev
+ *
+ * GharSoch's lib/voiceRuntime.ts creates the room (metadata = customer/call context) and
+ * dials the SIP participant; this worker auto-dispatches into managed rooms, talks, and
+ * writes transcripts/outcomes straight into Mongo via the shared service layer.
+ */
+import 'dotenv/config'
+import { fileURLToPath } from 'node:url'
+import {
+  type JobContext,
+  type JobProcess,
+  WorkerOptions,
+  cli,
+  defineAgent,
+  stt as agentsStt,
+  tts as agentsTts,
+  tokenize,
+  voice,
+} from '@livekit/agents'
+import * as openai from '@livekit/agents-plugin-openai'
+import * as silero from '@livekit/agents-plugin-silero'
+import { SarvamSTT } from './sarvam/stt'
+import { SarvamTTS } from './sarvam/tts'
+import { buildTools, type ToolDeps } from './agent'
+import { buildSystemPrompt, type CallType } from './prompt'
+import {
+  AGENT_GOODBYE_PHRASES,
+  CONVERSATION_INACTIVITY_TIMEOUT_SECONDS,
+  CUSTOMER_GOODBYE_PHRASES,
+  DEFAULT_LANGUAGE,
+  GREETINGS,
+  INACTIVITY_WATCHDOG_INTERVAL_SECONDS,
+  MANAGED_ROOM_PREFIXES,
+  MAX_CALL_DURATION_SECONDS,
+  SILENCE_PROMPTS,
+  USER_AWAY_TIMEOUT_SECONDS,
+  WRAPUP_PROMPTS,
+} from './constants'
+import { appendTranscript, finalizeCall, getCustomerMemory, markCallActive } from './callLog'
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+// A transient DB/API hiccup must never kill the whole worker (it can be serving live calls).
+process.on('unhandledRejection', (reason) => {
+  console.error('[voice-agent] unhandled rejection (worker kept alive):', (reason as Error)?.message || reason)
+})
+
+function resolveCallType(metadata: Record<string, any>): CallType {
+  const raw = String(metadata.call_purpose || metadata.call_type || 'outbound').toLowerCase()
+  if (raw.includes('reengage') || raw.includes('re_engage') || raw.includes('re-engage')) return 'reengage'
+  if (raw.includes('reminder')) return 'appointment_reminder'
+  if (raw.includes('callback') || raw.includes('follow')) return 'follow_up_callback'
+  if (raw.includes('campaign')) return 'campaign'
+  if (raw.includes('match')) return 'matchmaker'
+  return 'outbound'
+}
+
+function stringVars(metadata: Record<string, any>): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(metadata)) {
+    if (typeof v === 'string' || typeof v === 'number') out[k] = String(v)
+  }
+  // Aliases the prompt objectives reference
+  out.matched_property = out.matched_property || out.property_title || out.last_visit_property || 'a matching property'
+  out.prior_topic = out.prior_topic || 'your property requirements'
+  return out
+}
+
+export default defineAgent({
+  prewarm: async (proc: JobProcess) => {
+    proc.userData.vad = await silero.VAD.load()
+  },
+
+  entry: async (ctx: JobContext) => {
+    await ctx.connect()
+
+    const roomName = ctx.room.name || ''
+    if (!MANAGED_ROOM_PREFIXES.some((p) => roomName.startsWith(p))) {
+      console.log(`[voice-agent] ignoring unmanaged room: ${roomName}`)
+      ctx.shutdown('unmanaged room')
+      return
+    }
+
+    const metadata: Record<string, any> = (() => {
+      try {
+        return JSON.parse(ctx.room.metadata || '{}')
+      } catch {
+        return {}
+      }
+    })()
+
+    const customerName = metadata.customer_name || 'Customer'
+    const customerPhone = metadata.customer_phone || ''
+    const preferredLanguage = metadata.language || DEFAULT_LANGUAGE
+    const callType = resolveCallType(metadata)
+    const voiceCallId = metadata.voice_call_id || roomName
+
+    console.log(`[voice-agent] joining ${roomName} | ${customerName} (${customerPhone}) | type=${callType} lang=${preferredLanguage}`)
+
+    // ── Prompt: scenario objective + real customer memory from call history ──
+    const customerMemory = await getCustomerMemory(customerPhone)
+    const brokerName = metadata.broker_name || process.env.VOICE_BROKER_NAME || 'GharSoch Advisor'
+    const agencyName = metadata.agency_name || process.env.WHATSAPP_BRAND_NAME || 'GharSoch'
+    const systemPrompt = buildSystemPrompt({
+      customerName,
+      customerPhone,
+      brokerName,
+      agencyName,
+      officeAddress: metadata.office_address || process.env.VOICE_OFFICE_ADDRESS || 'our office',
+      brokerPhone: metadata.broker_phone || process.env.VOICE_BROKER_PHONE || '',
+      todayHuman:
+        metadata.current_date_human_ist ||
+        new Date().toLocaleString('en-IN', {
+          timeZone: 'Asia/Kolkata',
+          weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
+          hour: 'numeric', minute: '2-digit', hour12: true,
+        }),
+      callType,
+      customerMemory,
+      vars: stringVars(metadata),
+    })
+
+    // ── Voice pipeline ────────────────────────────────────────────────────
+    const sarvamStt = new SarvamSTT({ languageCode: preferredLanguage === 'unknown' ? 'unknown' : preferredLanguage })
+    const sarvamTts = new SarvamTTS({ targetLanguageCode: preferredLanguage })
+    await sarvamTts.prewarm()
+
+    const vad = (ctx.proc.userData.vad as silero.VAD | undefined) ?? (await silero.VAD.load())
+    const sttAdapter = new agentsStt.StreamAdapter(sarvamStt, vad)
+    const ttsAdapter = new agentsTts.StreamAdapter(sarvamTts, new tokenize.basic.SentenceTokenizer())
+
+    const llmInstance =
+      String(process.env.USE_SARVAM_LLM).toLowerCase() === 'true'
+        ? new openai.LLM({ model: 'sarvam-30b', baseURL: 'https://api.sarvam.ai/v1', apiKey: process.env.SARVAM_API_KEY, temperature: 0.8 })
+        : new openai.LLM({ model: 'gpt-4o-mini', temperature: 0.8 })
+
+    // ── Teardown (idempotent) ─────────────────────────────────────────────
+    let disconnecting = false
+    const hangup = (delaySeconds: number) => {
+      if (disconnecting) return
+      disconnecting = true
+      void (async () => {
+        await sleep(delaySeconds * 1000)
+        try {
+          await ctx.deleteRoom()
+          console.log(`[voice-agent] room deleted: ${roomName}`)
+        } catch (err) {
+          console.warn('[voice-agent] deleteRoom failed:', (err as Error).message)
+        }
+        ctx.shutdown('call ended')
+      })()
+    }
+
+    const deps: ToolDeps = {
+      voiceCallId,
+      roomName,
+      metadata,
+      customerName,
+      customerPhone,
+      stt: sarvamStt,
+      tts: sarvamTts,
+      hangup,
+    }
+
+    const agent = new voice.Agent({
+      instructions: systemPrompt,
+      tools: buildTools(deps),
+      vad,
+      stt: sttAdapter,
+      tts: ttsAdapter,
+      llm: llmInstance,
+    })
+
+    const session = new voice.AgentSession({
+      // Conversation tuning — parity with the Python worker (JS SDK uses milliseconds)
+      userAwayTimeout: USER_AWAY_TIMEOUT_SECONDS,
+      turnHandling: {
+        endpointing: { minDelay: 250, maxDelay: 2000 },
+        interruption: { enabled: true, minDuration: 400, minWords: 2 },
+        preemptiveGeneration: { enabled: true },
+      },
+    })
+
+    await session.start({ agent, room: ctx.room })
+    const callStart = Date.now()
+    await markCallActive(roomName)
+
+    // Agent speaks first — language-aware greeting; the pitch comes on the next turn.
+    const greeting = (GREETINGS[preferredLanguage] || GREETINGS[DEFAULT_LANGUAGE]!)
+      .replace('{customer_name}', customerName)
+      .replace('{broker_name}', brokerName)
+      .replace('{agency_name}', agencyName)
+    session.generateReply({ instructions: greeting })
+
+    // ── Transcript forwarding + goodbye auto-end ──────────────────────────
+    let lastActivity = Date.now()
+    let goodbyeTimer: NodeJS.Timeout | null = null
+    let silenceTimer: NodeJS.Timeout | null = null
+
+    const armCallEnding = (source: string) => {
+      if (goodbyeTimer) clearTimeout(goodbyeTimer)
+      goodbyeTimer = setTimeout(() => {
+        if (!disconnecting) {
+          console.log('[voice-agent] goodbye detected but no disconnect in 10s — auto-disconnecting')
+          hangup(2)
+        }
+      }, 10_000)
+
+      if (silenceTimer) clearTimeout(silenceTimer)
+      silenceTimer = setTimeout(() => {
+        if (!disconnecting && Date.now() - lastActivity >= 5_500) {
+          console.log('[voice-agent] post-goodbye silence — auto-disconnecting')
+          hangup(1)
+        }
+      }, 6_000)
+
+      console.log(`[voice-agent] call-ending armed by ${source}`)
+    }
+
+    session.on(voice.AgentSessionEventTypes.ConversationItemAdded, (ev: any) => {
+      lastActivity = Date.now()
+      try {
+        const item = ev?.item ?? ev
+        const role = item?.role || ''
+        let text = ''
+        const content = item?.content
+        if (typeof content === 'string') text = content
+        else if (Array.isArray(content)) {
+          text = content.map((p: any) => (typeof p === 'string' ? p : p?.text || '')).join(' ')
+        }
+        if (!text && typeof item?.textContent === 'string') text = item.textContent
+        if (!text) return
+
+        const lower = text.toLowerCase()
+        if (role === 'assistant') {
+          void appendTranscript(roomName, 'agent', text)
+          if (AGENT_GOODBYE_PHRASES.some((p) => lower.includes(p))) armCallEnding('agent_goodbye')
+        } else if (role === 'user') {
+          void appendTranscript(roomName, 'customer', text)
+          if (CUSTOMER_GOODBYE_PHRASES.some((p) => lower.includes(p))) armCallEnding('customer_goodbye')
+        }
+      } catch {
+        // transcript forwarding must never break the call
+      }
+    })
+
+    // ── Silence / user-away handling ──────────────────────────────────────
+    let silencePrompts = 0
+    session.on(voice.AgentSessionEventTypes.UserStateChanged, (ev: any) => {
+      lastActivity = Date.now()
+      if (ev?.newState !== 'away' || disconnecting) return
+      silencePrompts += 1
+      if (silencePrompts <= 2) {
+        const lang = sarvamTts.currentLanguage
+        session.generateReply({ instructions: SILENCE_PROMPTS[lang] || SILENCE_PROMPTS[DEFAULT_LANGUAGE]! })
+        console.log(`[voice-agent] silence prompt ${silencePrompts}/2 (${lang})`)
+      } else {
+        console.log('[voice-agent] customer unresponsive after 2 prompts — ending call')
+        hangup(2)
+      }
+    })
+    session.on(voice.AgentSessionEventTypes.AgentStateChanged, () => {
+      lastActivity = Date.now()
+    })
+    session.on(voice.AgentSessionEventTypes.UserInputTranscribed, () => {
+      lastActivity = Date.now()
+    })
+
+    // ── Max call duration ─────────────────────────────────────────────────
+    const maxDurationTimer = setTimeout(() => {
+      if (disconnecting) return
+      console.log(`[voice-agent] max duration (${MAX_CALL_DURATION_SECONDS}s) reached — wrapping up`)
+      const lang = sarvamTts.currentLanguage
+      try {
+        session.generateReply({ instructions: WRAPUP_PROMPTS[lang] || WRAPUP_PROMPTS[DEFAULT_LANGUAGE]! })
+      } catch {
+        // best-effort wrap-up line
+      }
+      hangup(5)
+    }, MAX_CALL_DURATION_SECONDS * 1000)
+
+    // ── Participant-presence + inactivity watchdog ────────────────────────
+    void (async () => {
+      await sleep(INACTIVITY_WATCHDOG_INTERVAL_SECONDS * 1000)
+      let participantSeen = false
+      while (!disconnecting) {
+        await sleep(INACTIVITY_WATCHDOG_INTERVAL_SECONDS * 1000)
+        if (disconnecting) return
+
+        let remoteCount = 0
+        try {
+          remoteCount = ctx.room.remoteParticipants?.size ?? 0
+        } catch {
+          remoteCount = 0
+        }
+        if (remoteCount > 0) {
+          participantSeen = true
+        } else if (participantSeen) {
+          console.log(`[voice-agent] customer left ${roomName} — ending call`)
+          hangup(0)
+          return
+        }
+
+        const idleSeconds = (Date.now() - lastActivity) / 1000
+        if (idleSeconds >= CONVERSATION_INACTIVITY_TIMEOUT_SECONDS) {
+          console.log(`[voice-agent] no conversation for ${Math.round(idleSeconds)}s — ending call`)
+          hangup(2)
+          return
+        }
+      }
+    })()
+
+    // ── Shutdown: finalize the call record ────────────────────────────────
+    ctx.addShutdownCallback(async () => {
+      clearTimeout(maxDurationTimer)
+      if (goodbyeTimer) clearTimeout(goodbyeTimer)
+      if (silenceTimer) clearTimeout(silenceTimer)
+      const durationSeconds = (Date.now() - callStart) / 1000
+      await finalizeCall(roomName, durationSeconds)
+      console.log(`[voice-agent] call ended for ${customerPhone} — ${durationSeconds.toFixed(1)}s`)
+    })
+
+    console.log(`[voice-agent] session live on ${roomName} (${preferredLanguage})`)
+  },
+})
+
+cli.runApp(new WorkerOptions({ agent: fileURLToPath(import.meta.url) }))

@@ -1,0 +1,204 @@
+/**
+ * agent.ts — GharSoch voice agent tools (TS port of voice_agent.py's BrokerAssistant).
+ *
+ * Every business tool calls lib/voice/toolRouter.dispatchVoiceTool IN-PROCESS —
+ * the same logic the HTTP tool routes use — so:
+ *   book_appointment   → appointmentService.create → conflict policy + Google Calendar + WhatsApp
+ *   log_call_outcome   → call record + lead status/score updates
+ *   request_callback   → lead next_follow_up_date (Follow-Up agent picks it up)
+ *   mark_wrong_number / handle_dispute / acknowledge_existing_customer → DNC & status flows
+ * and every dispatch records a tool event on the call doc (visible in Call Review).
+ */
+import { llm, shortuuid } from '@livekit/agents'
+import { z } from 'zod'
+import { dispatchVoiceTool } from '@/lib/voice/toolRouter'
+import type { SarvamSTT } from './sarvam/stt'
+import type { SarvamTTS } from './sarvam/tts'
+import { VALID_OUTCOMES } from './constants'
+
+export interface ToolDeps {
+  voiceCallId: string
+  roomName: string
+  metadata: Record<string, any>
+  customerName: string
+  customerPhone: string
+  stt: SarvamSTT
+  tts: SarvamTTS
+  /** Schedule call teardown after `delaySeconds` (idempotent). */
+  hangup: (delaySeconds: number) => void
+}
+
+async function callBusinessTool(deps: ToolDeps, toolName: string, args: Record<string, any>): Promise<string> {
+  try {
+    const result = await dispatchVoiceTool({
+      toolCallId: shortuuid(),
+      toolName,
+      args,
+      metadata: deps.metadata,
+      voiceCallId: deps.voiceCallId,
+      roomName: deps.roomName,
+    })
+    return typeof result === 'string' ? result : JSON.stringify(result)
+  } catch (err) {
+    console.error(`[voice-agent] tool ${toolName} failed:`, (err as Error).message)
+    return `Tool failed: ${(err as Error).message}`
+  }
+}
+
+const LANGUAGE_CONFIG: Record<string, { display: string; code: string }> = {
+  hindi: { display: 'Hindi', code: 'hi-IN' },
+  english: { display: 'English', code: 'en-IN' },
+  marathi: { display: 'Marathi', code: 'mr-IN' },
+  hinglish: { display: 'Hindi-English mix (Hinglish)', code: 'hi-IN' },
+  marathienglish: { display: 'Marathi-English mix', code: 'mr-IN' },
+}
+
+export function buildTools(deps: ToolDeps): llm.ToolContext {
+  return {
+    book_appointment: llm.tool({
+      description:
+        'Book a site-visit/office appointment. Call ONLY AFTER the customer explicitly agrees to a specific day and time. ' +
+        'Provide preferred_date (e.g. "2026-06-12" or "Saturday") and preferred_time (e.g. "11 AM"), or scheduled_at as ISO datetime.',
+      parameters: z.object({
+        scheduled_at: z.string().optional().describe('ISO datetime if known, e.g. 2026-06-12T11:00:00+05:30'),
+        preferred_date: z.string().optional().describe('Date the customer confirmed, e.g. "2026-06-12" or "kal" resolved to a date'),
+        preferred_time: z.string().optional().describe('Time the customer confirmed, e.g. "11 AM"'),
+        slot_chosen: z.string().optional().describe('The slot in the customer\'s words, e.g. "Saturday 11 baje"'),
+        notes: z.string().optional().describe('Extra booking context'),
+      }),
+      execute: async (args) => {
+        const result = await callBusinessTool(deps, 'book_appointment', args)
+        return result
+      },
+    }),
+
+    check_availability: llm.tool({
+      description: 'Check which appointment slots are free for a given day BEFORE proposing times to the customer.',
+      parameters: z.object({
+        preferred_day: z.string().optional().describe('Day to check, e.g. "tomorrow", "Saturday", "2026-06-12"'),
+      }),
+      execute: async (args) => callBusinessTool(deps, 'check_availability', args),
+    }),
+
+    request_callback: llm.tool({
+      description:
+        'Capture a callback request when the customer is busy/driving and wants to be called later ' +
+        '(e.g. "abhi busy hoon, shaam ko call karo").',
+      parameters: z.object({
+        callback_time: z.string().describe('When to call back, in the customer\'s words, e.g. "shaam 6 baje", "kal subah"'),
+        notes: z.string().optional(),
+      }),
+      execute: async (args) => callBusinessTool(deps, 'request_callback', args),
+    }),
+
+    mark_wrong_number: llm.tool({
+      description:
+        'Call when the person says it is a wrong number or they are NOT the intended customer. Logs it and ends the call.',
+      parameters: z.object({ notes: z.string().optional() }),
+      execute: async (args) => {
+        const result = await callBusinessTool(deps, 'mark_wrong_number', args)
+        deps.hangup(3)
+        return result + ' Call ending.'
+      },
+    }),
+
+    handle_dispute: llm.tool({
+      description:
+        'Call IMMEDIATELY when the customer raises a privacy complaint or legal/police threat. ' +
+        'Logs DNC and ends the call after ONE apology. Do NOT keep arguing.',
+      parameters: z.object({
+        dispute_type: z.string().describe('e.g. privacy_complaint, legal_threat, police_threat'),
+        notes: z.string().optional(),
+      }),
+      execute: async (args) => {
+        await callBusinessTool(deps, 'handle_dispute', {
+          ...args,
+          notes: `DISPUTE/${args.dispute_type}: ${args.notes || ''}`,
+        })
+        deps.hangup(5)
+        return (
+          'Dispute logged, number marked DNC. Say ONE short apology and goodbye ONLY, then STOP: ' +
+          "'जी, माफ़ कीजिए। आपका number remove कर दिया है, दोबारा call नहीं आएगी। धन्यवाद।' The call will disconnect."
+        )
+      },
+    }),
+
+    acknowledge_existing_customer: llm.tool({
+      description:
+        'Call when the customer says they ALREADY visited the office / booked / are dealing with the agency, so you do not re-pitch.',
+      parameters: z.object({
+        status: z.string().describe('e.g. already_visited, already_booked, already_met'),
+        notes: z.string().optional(),
+      }),
+      execute: async (args) => {
+        await callBusinessTool(deps, 'acknowledge_existing_customer', args)
+        return (
+          'Existing customer acknowledged. Do NOT pitch the office visit again — warmly acknowledge, ' +
+          'ask if they need anything else, then thank them and end the call.'
+        )
+      },
+    }),
+
+    save_conversation_summary: llm.tool({
+      description:
+        'Save a summary of this conversation for future calls. Call BEFORE log_call_outcome to capture key details.',
+      parameters: z.object({
+        summary: z.string().describe('1-2 sentence summary of what was discussed'),
+        outcome: z.string().describe('Provisional outcome'),
+        budget: z.string().optional(),
+        preferred_location: z.string().optional(),
+        property_type: z.string().optional(),
+        timeline: z.string().optional(),
+        notes: z.string().optional(),
+      }),
+      execute: async (args) => callBusinessTool(deps, 'save_conversation_summary', args),
+    }),
+
+    log_call_outcome: llm.tool({
+      description:
+        'Log the final call outcome. You MUST call this before saying goodbye. ' +
+        `Outcome must be one of: ${VALID_OUTCOMES.join(', ')}.`,
+      parameters: z.object({
+        outcome: z.enum(VALID_OUTCOMES as unknown as [string, ...string[]]),
+        notes: z.string().optional().describe('Brief conversation summary'),
+      }),
+      execute: async (args) => {
+        const result = await callBusinessTool(deps, 'log_call_outcome', args)
+        // Deterministic termination — never rely on the LLM also calling end_call.
+        deps.hangup(args.outcome === 'dnc_requested' ? 4 : 8)
+        return result
+      },
+    }),
+
+    end_call: llm.tool({
+      description:
+        'Gracefully end and disconnect the call AFTER saying your final goodbye and AFTER log_call_outcome. ' +
+        'Do not say anything after calling this.',
+      parameters: z.object({ reason: z.string().describe('e.g. appointment booked, customer said bye') }),
+      execute: async (args) => {
+        console.log(`[voice-agent] end_call: ${args.reason}`)
+        deps.hangup(4)
+        return 'Call disconnecting.'
+      },
+    }),
+
+    switch_language: llm.tool({
+      description:
+        'Switch the conversation language when the customer switches or asks. ' +
+        'This ACTUALLY switches the STT and TTS audio pipelines. Call ONCE per switch.',
+      parameters: z.object({
+        language: z.enum(['hindi', 'english', 'marathi', 'hinglish', 'marathienglish']),
+      }),
+      execute: async (args) => {
+        const config = LANGUAGE_CONFIG[args.language] || LANGUAGE_CONFIG.hinglish!
+        deps.stt.setLanguage(config.code)
+        deps.tts.setLanguage(config.code)
+        console.log(`[voice-agent] language switched to ${config.display} for ${deps.customerPhone}`)
+        return (
+          `Audio pipeline switched to ${config.display}. Continue the conversation entirely in ${config.display} ` +
+          'with the same warm tone. Do not announce the switch unless the customer asked.'
+        )
+      },
+    }),
+  }
+}

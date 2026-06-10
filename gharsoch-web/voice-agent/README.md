@@ -76,13 +76,28 @@ endpoints become unnecessary and can be removed once the agent is live.
 
 - ✅ `prompt.ts` (scenario-aware prompt) — done, compiles
 - ✅ `setup-twilio-trunk.ts` — done, compiles
-- ⬜ `constants.ts` — next (small)
-- ⬜ `sarvam/tts.ts`, `sarvam/stt.ts` — the hard port (HTTP/WS to Sarvam)
-- ⬜ `agent.ts` (tools → GharSoch services)
-- ⬜ `index.ts` (session + watchdogs + recording)
-- ⬜ verify on a live LiveKit room + Twilio call
-- ⬜ delete `/api/voice/*` and the Python folder
+- ✅ `constants.ts` — greetings/silence/wrapup prompts, timeouts, outcomes, goodbye sets
+- ✅ `sarvam/tts.ts` — Bulbul v3 streaming→PCM + REST fallback + runtime language switch
+- ✅ `sarvam/stt.ts` — Saaras recognize (VAD-segmented via stt.StreamAdapter) + language switch
+- ✅ `agent.ts` — 10 tools wired IN-PROCESS to `dispatchVoiceTool` (appointment → policy +
+  Google Calendar + WhatsApp; outcome/callback/DNC/dispute/summary; tool events land on the
+  call doc so Call Review shows them)
+- ✅ `callLog.ts` — transcripts/status/duration written straight to the `calls` collection
+  (same fields the Call Review UI reads); customer memory pulled from real call history
+- ✅ `index.ts` — session (VAD/STT/LLM/TTS adapters, ms-tuned barge-in/endpointing),
+  greeting, silence prompts, max-duration, goodbye auto-end, participant/inactivity
+  watchdogs, teardown, shutdown finalize
+- ✅ **Runtime-verified:** worker boots under `npm run voice:agent`, loads the full GharSoch
+  module graph, and **registers with LiveKit Cloud** (India West). Survives transient
+  Mongo TLS failures (kept alive + connection self-heals).
+- ⬜ Live phone-call verification — needs `SIP_OUTBOUND_TRUNK_ID` (run `npm run voice:trunk`
+  after creating the Twilio Elastic SIP trunk)
+- ⬜ Local audio recording (Python `call_recorder.py`) — deferred; transcripts are captured
+- ⬜ After live verification: delete `/api/voice/*` HTTP routes + the Python folder
 
-> The real-time pipeline (`sarvam/*`, `agent.ts`, `index.ts`) **cannot be verified without
-> a live LiveKit room + Sarvam + a real call** — it'll be built in chunks and tested against
-> an actual call, not just `tsc`.
+## Run
+
+```bash
+npm run voice:agent        # dev worker (auto-dispatches into call-*/web-* rooms)
+npm run voice:trunk        # one-time: create the LiveKit↔Twilio SIP outbound trunk
+```

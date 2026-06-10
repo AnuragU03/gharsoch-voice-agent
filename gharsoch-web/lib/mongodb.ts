@@ -32,6 +32,18 @@ if (!process.env.DATABASE_URL && process.env.NODE_ENV === 'production' && typeof
   console.warn('WARNING: DATABASE_URL is missing. Database connections will fail at runtime.')
 }
 
+function createClientPromise(): Promise<MongoClient> {
+  client = new MongoClient(uri, options)
+  const promise = client.connect()
+  // Detach a rejection handler so a transient connect failure (e.g. the known
+  // Windows↔Atlas TLS flake) surfaces to awaiters but never crashes the process
+  // as an unhandled rejection — critical for the long-running voice agent worker.
+  promise.catch((err) => {
+    console.error('[mongodb] initial connect failed (will retry on next use):', err?.message)
+  })
+  return promise
+}
+
 if (process.env.NODE_ENV === 'development') {
   // In development mode, use a global variable so that the value
   // is preserved across module reloads caused by HMR (Hot Module Replacement).
@@ -40,21 +52,31 @@ if (process.env.NODE_ENV === 'development') {
   }
 
   if (!globalWithMongo._mongoClientPromise) {
-    client = new MongoClient(uri, options)
-    globalWithMongo._mongoClientPromise = client.connect()
+    globalWithMongo._mongoClientPromise = createClientPromise()
   }
   clientPromise = globalWithMongo._mongoClientPromise
 } else {
   // In production mode, it's best to not use a global variable.
-  client = new MongoClient(uri, options)
-  clientPromise = client.connect()
+  clientPromise = createClientPromise()
 }
 
 export default clientPromise
 
 export async function getDb(): Promise<Db> {
-  const client = await clientPromise
-  return client.db(DB_NAME)
+  let connected: MongoClient
+  try {
+    connected = await clientPromise
+  } catch {
+    // The cached connect promise is poisoned (failed initial connect).
+    // Recreate the client once so a transient network/TLS error doesn't
+    // permanently break every later query until process restart.
+    clientPromise = createClientPromise()
+    if (process.env.NODE_ENV === 'development') {
+      ;(global as typeof globalThis & { _mongoClientPromise?: Promise<MongoClient> })._mongoClientPromise = clientPromise
+    }
+    connected = await clientPromise
+  }
+  return connected.db(DB_NAME)
 }
 
 export async function getCollection<T extends Document = Document>(collectionName: string): Promise<Collection<T>> {

@@ -15,7 +15,10 @@
     "cron:matchmaker": "node scripts/local-cron.js matchmaker",
     "cron:followup": "node scripts/local-cron.js follow-up",
     "cron:reminders": "node scripts/local-cron.js reminders",
-    "cron:reengage": "node scripts/local-cron.js re-engage"
+    "cron:reengage": "node scripts/local-cron.js re-engage",
+    "voice:agent": "tsx voice-agent/index.ts dev",
+    "voice:agent:start": "tsx voice-agent/index.ts start",
+    "voice:trunk": "tsx voice-agent/setup-twilio-trunk.ts"
   },
   "dependencies": {
     "@auth/mongodb-adapter": "^3.11.2",
@@ -23,6 +26,10 @@
     "@azure/storage-blob": "^12.31.0",
     "@dnd-kit/core": "^6.3.1",
     "@hookform/resolvers": "^3.10.0",
+    "@livekit/agents": "^1.4.5",
+    "@livekit/agents-plugin-openai": "^1.4.5",
+    "@livekit/agents-plugin-silero": "^1.4.5",
+    "@livekit/rtc-node": "^0.13.29",
     "@radix-ui/react-accordion": "^1.2.12",
     "@radix-ui/react-alert-dialog": "^1.1.15",
     "@radix-ui/react-aspect-ratio": "^1.1.8",
@@ -77,6 +84,7 @@
     "sonner": "^1.7.4",
     "tailwind-merge": "^2.5.2",
     "tailwindcss-animate": "^1.0.7",
+    "tsx": "^4.22.4",
     "twilio": "^6.0.2",
     "vaul": "^0.9.9",
     "xlsx": "^0.18.5",

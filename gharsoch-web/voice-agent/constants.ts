@@ -1,0 +1,81 @@
+/**
+ * constants.ts — port of the Python worker's app/config/constants.py.
+ * Broker identity is NOT hardcoded here (unlike the Python original) — it comes
+ * from room metadata / env at call time. Only behavioural constants live here.
+ */
+
+export const DEFAULT_LANGUAGE = 'hi-IN'
+export const DEFAULT_TTS_SPEAKER = process.env.SARVAM_TTS_SPEAKER || 'ritu'
+
+export const SUPPORTED_LANGUAGES: Record<string, string> = {
+  'hi-IN': 'Hindi',
+  'en-IN': 'English (India)',
+  'mr-IN': 'Marathi',
+  'hi-EN': 'Hinglish (Hindi-English mix)',
+  unknown: 'Auto-detect',
+}
+
+/** Greeting instruction per language. {customer_name}/{broker_name}/{agency_name} filled at runtime. */
+export const GREETINGS: Record<string, string> = {
+  'hi-IN':
+    "Say exactly this greeting in Devanagari Hindi: 'हैलो {customer_name} जी! मैं {broker_name} बोल रहा हूँ, {agency_name} से। कैसे हैं आप?' — say only this one sentence, nothing more.",
+  'mr-IN':
+    "Say exactly this greeting in Devanagari Marathi: 'हॅलो {customer_name} जी! मी {broker_name} बोलतोय, {agency_name} कडून. कसे आहात तुम्ही?' — say only this one sentence, nothing more.",
+  'en-IN':
+    "Say exactly this greeting in English: 'Hello {customer_name}! This is {broker_name} from {agency_name}. How are you doing?' — say only this one sentence, nothing more.",
+  'hi-EN':
+    "Say exactly this greeting in Devanagari Hindi: 'हैलो {customer_name} जी! मैं {broker_name} बोल रहा हूँ, {agency_name} से। कैसे हैं आप?' — say only this one sentence, nothing more.",
+}
+
+/** Short prompt when the customer goes silent. */
+export const SILENCE_PROMPTS: Record<string, string> = {
+  'hi-IN': "The customer has gone silent. Say ONE short line: 'हैलो जी, सुन रहे हैं आप?'",
+  'mr-IN': "The customer has gone silent. Say ONE short Marathi line: 'हॅलो जी, ऐकताय का तुम्ही?'",
+  'en-IN': "The customer has gone silent. Say ONE short line: 'Hello, are you still there?'",
+  'hi-EN': "The customer has gone silent. Say ONE short Hinglish line: 'हैलो जी, सुन रहे हैं आप?'",
+}
+
+/** Wrap-up line when max call duration is hit. */
+export const WRAPUP_PROMPTS: Record<string, string> = {
+  'hi-IN': "Politely wrap up in ONE line: 'जी, मैं आपको WhatsApp पे details भेज देता हूँ। धन्यवाद!' Then stop.",
+  'mr-IN': "Politely wrap up in ONE Marathi line: 'जी, मी तुम्हाला WhatsApp वर details पाठवतो. धन्यवाद!' Then stop.",
+  'en-IN': "Politely wrap up in ONE line: 'I'll send you the details on WhatsApp. Thank you!' Then stop.",
+  'hi-EN': "Politely wrap up in ONE line: 'जी, main aapko WhatsApp pe details bhej deta hoon. धन्यवाद!' Then stop.",
+}
+
+export const VALID_OUTCOMES = [
+  'appointment_booked',
+  'callback_requested',
+  'not_interested_now',
+  'dnc_requested',
+  'customer_busy_reschedule',
+  'wrong_number',
+  'existing_customer',
+] as const
+
+// ─── Timing ────────────────────────────────────────────────────────────────
+export const MAX_CALL_DURATION_SECONDS = 300 // 5 min hard cap
+export const CONVERSATION_INACTIVITY_TIMEOUT_SECONDS = 90
+export const INACTIVITY_WATCHDOG_INTERVAL_SECONDS = 5
+export const USER_AWAY_TIMEOUT_SECONDS = 20
+
+// ─── Goodbye detection (deterministic auto-end) ────────────────────────────
+export const AGENT_GOODBYE_PHRASES = [
+  'धन्यवाद', 'dhanyawad', 'dhanyavaad', 'शुक्रिया', 'alvida',
+  'bye', 'goodbye', 'take care', 'thank you for your time',
+  'have a good day', 'have a nice day',
+  'आभारी', 'निरोप', 'येतो',
+  'namaste', 'namaskar', 'नमस्ते', 'नमस्कार',
+]
+
+export const CUSTOMER_GOODBYE_PHRASES = [
+  'theek hai', 'ठीक है', 'accha', 'अच्छा', 'bye', 'okay bye',
+  'haan theek hai', 'chalega', 'चलेगा', 'bas', 'बस',
+  'ho gaya', 'nahi', 'no', 'kuch nahi', 'thanks', 'thank you',
+  'okay', 'ok', 'dhanyawad', 'धन्यवाद', 'shukriya',
+  'बरं', 'चालेल', 'नाही', 'होय', 'ठीक',
+  'goodbye', 'take care',
+]
+
+/** Only rooms with these prefixes are handled — protects unrelated rooms in a shared LiveKit project. */
+export const MANAGED_ROOM_PREFIXES = ['call-', 'web-']

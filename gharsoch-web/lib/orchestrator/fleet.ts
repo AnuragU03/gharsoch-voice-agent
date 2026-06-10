@@ -17,6 +17,7 @@ import { runCampaignConductor } from '@/lib/agents/campaignConductor'
 import { runPriceDropNegotiator } from '@/lib/agents/priceDropNegotiator'
 import { runClientLeadConverter } from '@/lib/agents/clientLeadConverter'
 import { runAppointmentGuardian } from '@/lib/agents/appointmentGuardian'
+import { runFollowUpAgent } from '@/lib/agents/followUpAgent'
 import { checkAndFireReengage } from '@/lib/services/reengagerService'
 
 /** Business events the orchestrator can route to agents. */
@@ -110,9 +111,7 @@ export const FLEET: Record<string, FleetAgentDef> = {
     priority: 70,
     triggers: ['cron:hourly', 'manual'],
     cronJob: 'follow-up',
-    // PENDING: logic lives inline in app/api/cron/follow-up/route.ts — extract a
-    // runFollowUpAgent() runner so the orchestrator can invoke it directly.
-    run: null,
+    run: () => runFollowUpAgent(),
   },
 
   dead_lead_reengager: {

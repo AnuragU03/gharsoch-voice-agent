@@ -121,6 +121,21 @@ export function CallReviewClient({ initialCall }: { initialCall: CallDetail }) {
               </CardTitle>
             </CardHeader>
             <CardContent className="p-0 flex flex-col">
+              {(call as any).join_url && (call as any).voice_status === 'webrtc_ready' && (
+                <div className="p-4 border-b bg-muted/10 flex items-center justify-between gap-3">
+                  <div className="text-sm text-muted-foreground">
+                    WebRTC test call — join from your browser to talk to the agent as this customer.
+                  </div>
+                  <a
+                    href={(call as any).join_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="shrink-0 inline-flex items-center rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:opacity-90"
+                  >
+                    Join call
+                  </a>
+                </div>
+              )}
               {(call as any).recording_url && (
                 <div className="p-4 border-b bg-muted/10">
                   <audio controls src={(call as any).recording_url} className="w-full h-10" />

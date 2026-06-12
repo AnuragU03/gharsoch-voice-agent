@@ -141,7 +141,7 @@ async function fireReengage(ctx: AgentRunContext, lead: any): Promise<ReengageRe
   // Lead lock — prevents matchmaker / follow-up from competing
   const lock = await tryAcquireLeadLock(
     leadIdStr,
-    'reengage',
+    're_engage',
     `Auto-fire re-engage for ${lead.last_visit_type} on ${lead.last_reengage_attempted_at ? 'cron sweep' : 'lead create'}`
   )
   if (!lock) {
@@ -232,7 +232,7 @@ async function fireReengage(ctx: AgentRunContext, lead: any): Promise<ReengageRe
       )
     } else {
       // No call placed (trunk_missing / voice_disabled / dispatch failure) → release the lock
-      await releaseLeadLock(leadIdStr, 'reengage')
+      await releaseLeadLock(leadIdStr, 're_engage')
     }
 
     await ctx.act('reengage_trigger', `Re-engage call ${result.success ? 'triggered' : 'failed'} for ${lead.name}`, {
@@ -248,7 +248,7 @@ async function fireReengage(ctx: AgentRunContext, lead: any): Promise<ReengageRe
 
     return { ok: result.success, call_id: result.voiceCallId || result.callId, reason: result.error }
   } catch (err: any) {
-    await releaseLeadLock(leadIdStr, 'reengage')
+    await releaseLeadLock(leadIdStr, 're_engage')
     console.error('[reengagerService] Trigger failed:', err.message)
     throw err
   }

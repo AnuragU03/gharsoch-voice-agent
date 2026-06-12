@@ -79,8 +79,8 @@ const AGENTS: AgentConfig[] = [
 const VOICE_ORCHESTRATOR: AgentConfig = {
   id: 'voice_orchestrator',
   name: 'Voice Orchestrator',
-  purpose: 'Routes Vapi tool-calls mid-call and keeps per-lead shared memory coherent across sessions.',
-  triggerLabel: 'Live · Vapi webhook',
+  purpose: 'Routes voice tool-calls mid-call and keeps per-lead shared memory coherent across sessions.',
+  triggerLabel: 'Live · Voice webhook',
   icon: getAgentVisual('voice_orchestrator').icon,
   iconVariant: 'default',
   callsLabel: 'Tool calls',

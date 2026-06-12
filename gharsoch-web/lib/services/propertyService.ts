@@ -1,7 +1,6 @@
 import clientPromise from '@/lib/mongodb'
 import type { Property } from '@/models/Property'
-import { runMatchmaker } from '@/lib/agents/matchmaker'
-import { runPriceDropNegotiator } from '@/lib/agents/priceDropNegotiator'
+import { dispatchEvent } from '@/lib/orchestrator'
 import { ObjectId } from 'mongodb'
 
 const DB_NAME = process.env.MONGODB_DB || 'test'
@@ -122,11 +121,8 @@ export const propertyService = {
     const result = await collection.insertOne(document)
     const created = { ...document, _id: result.insertedId }
 
-    queueMicrotask(() => {
-      void runMatchmaker().catch((error) => {
-        console.error('[PROPERTY SERVICE] Matchmaker trigger failed after create:', error)
-      })
-    })
+    // New inventory → let the orchestrator decide who reacts (Matchmaker re-pairs leads).
+    dispatchEvent({ type: 'property.created', propertyId: String(result.insertedId) })
 
     return serializeProperty(created)
   },
@@ -162,14 +158,10 @@ export const propertyService = {
     await collection.updateOne({ _id: existing._id }, { $set: updateDoc })
 
     if (priceDropped) {
-      queueMicrotask(() => {
-        void runPriceDropNegotiator({
-          property_id: id,
-          old_price: currentPrice,
-          new_price: nextPrice,
-        }).catch((error) => {
-          console.error('[PROPERTY SERVICE] Price-drop trigger failed after update:', error)
-        })
+      dispatchEvent({
+        type: 'property.price_dropped',
+        propertyId: id,
+        payload: { old_price: currentPrice, new_price: nextPrice },
       })
     }
 

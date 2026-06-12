@@ -88,10 +88,11 @@ function parseDateTime(args: Record<string, any>): Date | null {
   return null
 }
 
-function normalizeLanguage(value: any): 'en' | 'hi' | 'hinglish' {
+function normalizeLanguage(value: any): 'en' | 'hi' | 'hinglish' | 'marathi_hinglish' {
   const lang = String(value || '').toLowerCase()
   if (lang === 'hi' || lang === 'hindi') return 'hi'
   if (lang === 'en' || lang === 'english') return 'en'
+  if (lang === 'mr' || lang === 'marathi' || lang === 'marathi_hinglish') return 'marathi_hinglish'
   return 'hinglish'
 }
 
@@ -157,21 +158,8 @@ async function bookAppointment(payload: VoiceToolPayload) {
     )
   }
 
-  const broker = await getBroker(db, broker_id)
-  if (broker && lead.phone) {
-    const serializedBroker = { ...broker, _id: String(broker._id) } as any
-    const lang = normalizeLanguage(lead.preferred_language)
-    const messageText = whatsappService.renderAppointmentConfirmation(lead as any, appointment as any, serializedBroker, lang)
-    await whatsappService.sendWhatsapp({
-      lead_id,
-      broker_id: String(broker_id || ''),
-      call_id: call_doc_id || undefined,
-      message_type: 'appointment_confirmation',
-      message_text: messageText,
-      language: lang,
-      to_phone: lead.phone,
-    })
-  }
+  // WhatsApp confirmation is sent centrally by appointmentService.create (idempotent),
+  // so both the manual and voice booking paths behave identically. No send here.
 
   return {
     status: 'confirmed',

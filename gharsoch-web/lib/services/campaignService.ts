@@ -1,7 +1,7 @@
 import clientPromise from '@/lib/mongodb'
 import type { Campaign, CampaignStatus } from '@/models/Campaign'
 import { ObjectId } from 'mongodb'
-import { runCampaignConductor } from '@/lib/agents/campaignConductor'
+import { dispatchEvent } from '@/lib/orchestrator'
 
 const DB_NAME = process.env.MONGODB_DB || 'test'
 const COLLECTION = 'campaigns'
@@ -145,13 +145,8 @@ export const campaignService = {
       { _id: new ObjectId(id) },
       { $set: { status: 'queued', updated_at: new Date() } }
     )
-    // Fire-and-forget: Conductor runs async, HTTP response returns immediately.
-    // runAgent catches all errors internally — no unhandled rejection.
-    queueMicrotask(() => {
-      void runCampaignConductor(id).catch((err) => {
-        console.error('[campaignService.launch] Conductor error for campaign', id, err)
-      })
-    })
+    // Fire-and-forget through the orchestrator: Conductor runs async, response returns immediately.
+    dispatchEvent({ type: 'campaign.launched', campaignId: id })
   },
 
   async pause(id: string) {
@@ -171,11 +166,7 @@ export const campaignService = {
       { _id: new ObjectId(id) },
       { $set: { status: 'queued', updated_at: new Date() } }
     )
-    // Re-fire Conductor for the resumed campaign.
-    queueMicrotask(() => {
-      void runCampaignConductor(id).catch((err) => {
-        console.error('[campaignService.resume] Conductor error for campaign', id, err)
-      })
-    })
+    // Re-fire Conductor for the resumed campaign through the orchestrator.
+    dispatchEvent({ type: 'campaign.launched', campaignId: id })
   },
 }

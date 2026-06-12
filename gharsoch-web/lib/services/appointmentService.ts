@@ -1,9 +1,11 @@
 import clientPromise from '@/lib/mongodb'
 import type { Appointment } from '@/models/Appointment'
 import { ObjectId } from 'mongodb'
-import { createCalendarEvent } from '@/lib/services/googleCalendarService'
+import { createCalendarEvent, checkBrokerAvailability } from '@/lib/services/googleCalendarService'
+import { whatsappService, resolveWhatsappLanguage } from '@/lib/services/whatsappService'
 import {
   appointmentPolicyService,
+  AppointmentConflictError,
   DEFAULT_APPOINTMENT_BUFFER_MINUTES,
   DEFAULT_APPOINTMENT_DURATION_MINUTES,
 } from '@/lib/services/appointmentPolicyService'
@@ -285,6 +287,26 @@ export const appointmentService = {
       bufferMinutes: window.bufferMinutes,
     })
 
+    // Secondary guard: respect the broker's real Google Calendar (catches external
+    // events the app didn't create). Fail-open — see checkBrokerAvailability.
+    if (brokerId) {
+      const fb = await checkBrokerAvailability(String(brokerId), window.start.toISOString(), window.endsAt.toISOString())
+      if (fb.ok && fb.busy) {
+        const alternatives = await appointmentPolicyService.suggestAlternatives({
+          brokerId,
+          scheduledAt: window.start,
+          durationMinutes: window.durationMinutes,
+          bufferMinutes: window.bufferMinutes,
+          count: 3,
+        })
+        throw new AppointmentConflictError(
+          "Requested slot is busy on the broker's Google Calendar.",
+          [],
+          alternatives
+        )
+      }
+    }
+
     const document: Omit<Appointment, '_id'> = {
       lead_id: input.lead_id,
       property_id: input.property_id,
@@ -316,15 +338,21 @@ export const appointmentService = {
     const result = await collection.insertOne(document)
     const appointmentId = String(result.insertedId)
 
-    // G3.5 Google Calendar Sync (Manual path parity with Vapi tool)
+    // Resolve broker once — used for both calendar sync and the WhatsApp confirmation.
+    // broker_id may be a user._id OR a brokerage_id — try both.
+    let bookingBroker: any = null
+    if (document.broker_id) {
+      bookingBroker = await db.collection('users').findOne({ _id: new ObjectId(document.broker_id) })
+      if (!bookingBroker) {
+        bookingBroker = await db.collection('users').findOne({ brokerage_id: document.broker_id })
+      }
+    }
+
+    // G3.5 Google Calendar Sync (Manual path parity with voice tool)
     console.log('[appointmentService] Calendar sync check. broker_id:', document.broker_id || 'MISSING')
     if (document.broker_id) {
       try {
-        // broker_id may be a user._id OR a brokerage_id — try both
-        let broker = await db.collection('users').findOne({ _id: new ObjectId(document.broker_id) })
-        if (!broker) {
-          broker = await db.collection('users').findOne({ brokerage_id: document.broker_id })
-        }
+        const broker = bookingBroker
         console.log('[appointmentService] Broker lookup:', broker ? `found (${broker.name}) via ${broker._id}` : 'NOT FOUND in _id or brokerage_id', 'calendar_enabled:', broker?.google_calendar_enabled)
         if (broker && broker.google_calendar_enabled !== false) {
           const brokerName = broker.name || 'Your Broker'
@@ -360,6 +388,35 @@ export const appointmentService = {
       }
     } else {
       console.log('[appointmentService] Calendar sync skipped: no broker_id on document')
+    }
+
+    // WhatsApp confirmation — both manual and voice bookings flow through here, so
+    // sending it once at this point keeps the two paths consistent. Idempotency key
+    // guarantees a given appointment+time is confirmed at most once.
+    if (lead.phone && document.lead_id) {
+      try {
+        const lang = resolveWhatsappLanguage((lead as any).preferred_language)
+        const serializedAppt = serializeAppointment({ ...document, _id: result.insertedId })
+        const messageText = whatsappService.renderAppointmentConfirmation(
+          lead as any,
+          serializedAppt as any,
+          { ...(bookingBroker || {}), name: bookingBroker?.name || 'Your Broker' } as any,
+          lang
+        )
+        await whatsappService.sendWhatsapp({
+          lead_id: document.lead_id,
+          broker_id: String(document.broker_id || ''),
+          appointment_id: appointmentId,
+          message_type: 'appointment_confirmation',
+          message_text: messageText,
+          language: lang,
+          to_phone: lead.phone,
+          idempotency_key: `appointment_confirmation:${appointmentId}:${window.start.toISOString()}`,
+        })
+        console.log('[appointmentService] WhatsApp confirmation sent for appointment', appointmentId)
+      } catch (err) {
+        console.error('[appointmentService] WhatsApp confirmation failed (non-fatal):', (err as Error).message)
+      }
     }
 
     return serializeAppointment({ ...document, _id: result.insertedId })

@@ -187,6 +187,28 @@ export default defineAgent({
     })
 
     await session.start({ agent, room: ctx.room })
+
+    // WebRTC test transport: the "customer" is a human clicking a browser link,
+    // so wait for them to actually join before greeting (up to 4 min), instead
+    // of talking to an empty room like the SIP path (where the callee is already
+    // bridged in when the agent joins).
+    const isWebrtc = String(metadata.transport || '').toLowerCase() === 'webrtc'
+    if (isWebrtc) {
+      console.log(`[voice-agent] webrtc room — waiting for the customer to join ${roomName}…`)
+      const waitStart = Date.now()
+      while ((ctx.room.remoteParticipants?.size ?? 0) === 0 && Date.now() - waitStart < 240_000) {
+        if (disconnecting) return
+        await sleep(1000)
+      }
+      if ((ctx.room.remoteParticipants?.size ?? 0) === 0) {
+        console.log('[voice-agent] nobody joined the webrtc room within 4 min — closing')
+        hangup(0)
+        return
+      }
+      console.log('[voice-agent] customer joined — greeting')
+      await sleep(1000) // give their audio track a beat to publish
+    }
+
     const callStart = Date.now()
     await markCallActive(roomName)
 

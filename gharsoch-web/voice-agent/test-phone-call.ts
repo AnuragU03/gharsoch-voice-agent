@@ -31,8 +31,9 @@ async function main() {
     console.error('Usage: npm run voice:call -- +91XXXXXXXXXX "Your Name" [reengage|matchmaker|follow_up_callback|appointment_reminder|campaign]')
     process.exit(1)
   }
-  if (!process.env.SIP_OUTBOUND_TRUNK_ID) {
-    console.error('SIP_OUTBOUND_TRUNK_ID is not set in .env — run `npm run voice:trunk` first.')
+  const transport = (process.env.VOICE_TRANSPORT || 'sip').toLowerCase()
+  if (transport !== 'webrtc' && !process.env.SIP_OUTBOUND_TRUNK_ID) {
+    console.error('SIP_OUTBOUND_TRUNK_ID is not set in .env — run `npm run voice:trunk` first (or set VOICE_TRANSPORT=webrtc for browser testing).')
     process.exit(1)
   }
 
@@ -54,7 +55,11 @@ async function main() {
 
   console.log('\nResult:')
   console.log(JSON.stringify(result, null, 2))
-  if (result.success && wait) {
+  if (result.success && result.status === 'webrtc_ready' && result.joinUrl) {
+    console.log('\n✓ WebRTC test call ready. Open this in your browser, allow the mic, and talk to the agent:')
+    console.log('\n' + result.joinUrl)
+    console.log('\n(The worker must be running: npm run voice:agent — it waits up to 4 min for you to join.)')
+  } else if (result.success && wait) {
     console.log(`\n✓ ANSWERED — the call connected. Room: ${result.roomName}`)
   } else if (result.success) {
     console.log(`\n✓ Dialing handed to carrier. Your phone should ring shortly. Room: ${result.roomName}`)

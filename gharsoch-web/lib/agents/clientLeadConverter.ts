@@ -69,6 +69,11 @@ export async function runClientLeadConverter(clientId: string): Promise<{ runId:
         property_type: client.property_type,
         budget_range: client.budget_range,
         notes: client.notes,
+        // Requirement spec rides client → lead so the voice agent can qualify against it
+        ...(client.purpose ? { purpose: client.purpose } : {}),
+        ...(client.min_carpet_sqft != null ? { min_carpet_sqft: client.min_carpet_sqft } : {}),
+        ...(client.facing_pref ? { facing_pref: client.facing_pref } : {}),
+        ...(client.area_reason ? { area_reason: client.area_reason } : {}),
         source: client.source ?? 'client_converter',
         interest_level: parsed.score >= 75 ? 'hot' : parsed.score >= 60 ? 'warm' : 'cold',
         lead_score: parsed.score,

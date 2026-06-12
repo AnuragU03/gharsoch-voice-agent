@@ -38,6 +38,12 @@ export async function createClientAction(formData: FormData) {
   const location_pref = formData.get('location_pref') as string;
   const notes = formData.get('notes') as string | null;
 
+  // Requirement-spec fields (call corpus)
+  const purpose = String(formData.get('purpose') || '').trim();
+  const min_carpet_raw = String(formData.get('min_carpet_sqft') || '').trim();
+  const facing_pref = String(formData.get('facing_pref') || '').trim();
+  const area_reason = String(formData.get('area_reason') || '').trim();
+
   // G7: engagement fields
   const last_visit_type = formData.get('last_visit_type') as string | null;
   const last_visit_property_id = formData.get('last_visit_property_id') as string | null;
@@ -58,6 +64,10 @@ export async function createClientAction(formData: FormData) {
     budget_range: budget_range || '',
     location_pref: location_pref || '',
     notes: notes || '',
+    ...(purpose === 'buy' || purpose === 'rent' ? { purpose } : {}),
+    ...(min_carpet_raw && Number.isFinite(Number(min_carpet_raw)) ? { min_carpet_sqft: Number(min_carpet_raw) } : {}),
+    ...(facing_pref ? { facing_pref } : {}),
+    ...(area_reason ? { area_reason } : {}),
   };
 
   // G7: attach engagement fields if all 3 required fields present

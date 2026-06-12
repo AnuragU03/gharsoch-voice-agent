@@ -13,6 +13,16 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ArrowUpDown, ArrowUp, ArrowDown, Phone, Ban, MoreHorizontal } from 'lucide-react'
 import type { SerializedLead } from '@/lib/services/leadService'
+import { decideLeadOwner, type LeadOwner } from '@/lib/orchestrator/rules'
+
+const OWNER_BADGES: Record<LeadOwner, { label: string; className: string }> = {
+  matchmaker: { label: 'Matchmaker', className: 'bg-blue-100 text-blue-800 border-blue-200' },
+  dead_lead_reengager: { label: 'Re-engager', className: 'bg-purple-100 text-purple-800 border-purple-200' },
+  follow_up_agent: { label: 'Follow-up', className: 'bg-amber-100 text-amber-800 border-amber-200' },
+  appointment_guardian: { label: 'Guardian', className: 'bg-emerald-100 text-emerald-800 border-emerald-200' },
+  manual_broker: { label: 'Broker', className: 'bg-slate-100 text-slate-700 border-slate-200' },
+  none: { label: '—', className: 'bg-muted text-muted-foreground border-transparent' },
+}
 
 type SortKey =
   | 'name'
@@ -174,6 +184,7 @@ export function LeadsTable({ leads, onRowClick }: Props) {
             >
               <span className="inline-flex items-center">Status <SortIcon k="status" /></span>
             </TableHead>
+            <TableHead>Owner</TableHead>
             <TableHead
               className="cursor-pointer select-none"
               onClick={() => toggleSort('last_contacted_at')}
@@ -204,6 +215,8 @@ export function LeadsTable({ leads, onRowClick }: Props) {
         <TableBody>
           {sortedLeads.map((lead) => {
             const temp = getTemperature(lead)
+            const ownership = decideLeadOwner(lead)
+            const ownerBadge = OWNER_BADGES[ownership.owner]
             return (
               <TableRow
                 key={lead._id}
@@ -235,6 +248,15 @@ export function LeadsTable({ leads, onRowClick }: Props) {
                 <TableCell className="py-2">
                   <Badge variant={statusBadgeVariant(lead.status)} className="text-xs capitalize">
                     {(lead.status || 'new').replace('_', ' ')}
+                  </Badge>
+                </TableCell>
+                <TableCell className="py-2">
+                  <Badge
+                    variant="outline"
+                    className={`text-xs ${ownerBadge.className}`}
+                    title={`Next call owner: ${ownership.reason}`}
+                  >
+                    {ownerBadge.label}
                   </Badge>
                 </TableCell>
                 <TableCell className="py-2 text-sm">

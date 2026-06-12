@@ -164,6 +164,30 @@ export async function updatePropertyAction(formData: FormData) {
     updates.images = parseImages(formData.get('images'))
   }
 
+  // Call-corpus pitch fields — what the voice agent quotes on calls.
+  // Only write a field when the form actually carried it, so partial updates
+  // never blank out existing pitch data.
+  const numField = (key: string) => {
+    if (!formData.has(key)) return
+    const raw = String(formData.get(key) ?? '').trim()
+    updates[key] = raw ? Number(raw) : null
+  }
+  const strField = (key: string) => {
+    if (!formData.has(key)) return
+    updates[key] = String(formData.get(key) ?? '').trim() || null
+  }
+  numField('carpet_area_sqft')
+  numField('floor')
+  strField('facing')
+  numField('ask_price')
+  numField('close_price_min')
+  numField('close_price_max')
+  numField('maintenance_monthly')
+  strField('furnishing')
+  numField('balconies')
+  strField('seller_urgency')
+  numField('rent_monthly')
+
   if (Object.keys(updates).length === 0) {
     return { ok: false, error: 'No valid property fields provided for update.' }
   }

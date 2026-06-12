@@ -18,6 +18,12 @@ export interface Client {
   created_at: Date;
   updated_at: Date;
 
+  // Requirement-spec fields (call corpus) — copied onto the Lead at conversion
+  purpose?: 'buy' | 'rent';
+  min_carpet_sqft?: number;
+  facing_pref?: string;
+  area_reason?: string;
+
   // G7: Previous engagement fields (optional)
   last_visit_type?: 'site_visit' | 'office_walkin' | 'phone_enquiry' | 'online_form';
   last_visit_property_id?: string;

@@ -353,4 +353,15 @@ export default defineAgent({
   },
 })
 
-cli.runApp(new WorkerOptions({ agent: fileURLToPath(import.meta.url) }))
+cli.runApp(
+  new WorkerOptions({
+    agent: fileURLToPath(import.meta.url),
+    // This machine cold-starts a job runner slowly (tsx transpiles the full
+    // GharSoch module graph + Silero VAD load). The SDK's 10s default kept
+    // declaring the runner dead, then killing the late-spawned replacement
+    // mid-call ("job process orphaned"). Give init real headroom and keep one
+    // pre-warmed process so jobs never cold-start.
+    initializeProcessTimeout: 120_000,
+    numIdleProcesses: 1,
+  })
+)

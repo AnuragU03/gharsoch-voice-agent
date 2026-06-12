@@ -459,6 +459,16 @@ export async function triggerReengageCall(params: {
   brokerName?: string
   brokerPhone?: string
   leadId?: string
+  // Corpus playbook context (all optional — prompt degrades gracefully without them)
+  minCarpetSqft?: number | string
+  facingPref?: string
+  areaReason?: string
+  objectionHistory?: string
+  propertyCarpetSqft?: number | string
+  propertyFloor?: number | string
+  propertyFacing?: string
+  propertyAskPrice?: string
+  sellerUrgency?: string
 }, opts?: { logHook?: VoiceLogHook }): Promise<VoiceCallResponse> {
   return triggerOutboundCall({
     customerPhone: params.phone,
@@ -481,6 +491,15 @@ export async function triggerReengageCall(params: {
       budget_range: params.budgetRange || '',
       broker_name: params.brokerName || 'Aapka broker',
       broker_phone: params.brokerPhone || '',
+      min_carpet_sqft: params.minCarpetSqft ? String(params.minCarpetSqft) : '',
+      facing_pref: params.facingPref || '',
+      area_reason: params.areaReason || '',
+      objection_history: params.objectionHistory || '',
+      property_carpet_sqft: params.propertyCarpetSqft ? String(params.propertyCarpetSqft) : '',
+      property_floor: params.propertyFloor ? String(params.propertyFloor) : '',
+      property_facing: params.propertyFacing || '',
+      property_ask_price: params.propertyAskPrice || '',
+      seller_urgency: params.sellerUrgency || '',
     },
   }, opts)
 }

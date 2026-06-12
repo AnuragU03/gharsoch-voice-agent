@@ -186,6 +186,16 @@ async function fireReengage(ctx: AgentRunContext, lead: any): Promise<ReengageRe
       brokerName,
       brokerPhone,
       leadId: leadIdStr,
+      // Corpus playbook context: requirement spec + objection history + pitch specifics
+      minCarpetSqft: lead.min_carpet_sqft || undefined,
+      facingPref: lead.facing_pref || (lead.vastu_required ? 'vastu-compliant' : undefined),
+      areaReason: lead.area_reason || undefined,
+      objectionHistory: lead.objections || undefined,
+      propertyCarpetSqft: property?.carpet_area_sqft || undefined,
+      propertyFloor: property?.floor || undefined,
+      propertyFacing: property?.facing || undefined,
+      propertyAskPrice: property?.ask_price ? `${Math.round(property.ask_price / 100_000)} lakhs` : undefined,
+      sellerUrgency: property?.seller_urgency || undefined,
     })
 
     if (result.success) {

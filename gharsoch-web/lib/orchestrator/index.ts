@@ -20,8 +20,10 @@ import {
   type FleetAgentDef,
   type FleetRunInput,
 } from './fleet'
+import { decideLeadOwner, matchmakerMayProspect, hasVisitHistory } from './rules'
 
 export { FLEET, getFleetAgent, listFleetAgents }
+export { decideLeadOwner, matchmakerMayProspect, hasVisitHistory }
 export type { FleetAgentDef, FleetRunInput }
 
 /** Discriminated business events the orchestrator routes. */
@@ -90,9 +92,9 @@ export function dispatchEvent(event: FleetEvent): DispatchResult {
       break
 
     case 'lead.created':
-      // Re-engager owns leads with visit history; otherwise the Matchmaker pairs them.
-      // (Re-engager sets matchmaker_skip_until, so both firing is safe — but we route
-      //  by intent to avoid redundant work.)
+      // Ownership rules (./rules.ts): visit-history leads → re-engager (ONE call
+      // that carries matchmaker-style property context); fresh leads → matchmaker.
+      // Same rules the matchmaker cron uses, so routing can never disagree with it.
       if (event.hasVisitHistory) {
         fire('dead_lead_reengager', { leadId: event.leadId })
       } else {

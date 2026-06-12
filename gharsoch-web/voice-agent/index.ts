@@ -52,6 +52,7 @@ process.on('unhandledRejection', (reason) => {
 
 function resolveCallType(metadata: Record<string, any>): CallType {
   const raw = String(metadata.call_purpose || metadata.call_type || 'outbound').toLowerCase()
+  if (raw.includes('inbound')) return 'inbound'
   if (raw.includes('reengage') || raw.includes('re_engage') || raw.includes('re-engage')) return 'reengage'
   if (raw.includes('reminder')) return 'appointment_reminder'
   if (raw.includes('callback') || raw.includes('follow')) return 'follow_up_callback'
@@ -68,6 +69,23 @@ function stringVars(metadata: Record<string, any>): Record<string, string> {
   // Aliases the prompt objectives reference
   out.matched_property = out.matched_property || out.property_title || out.last_visit_property || 'a matching property'
   out.prior_topic = out.prior_topic || 'your property requirements'
+
+  // ── Corpus-playbook composites (degrade gracefully when data is missing) ──
+  out.min_carpet_note = out.min_carpet_sqft ? `, carpet above ${out.min_carpet_sqft} sq ft` : ''
+  out.objection_history = out.objection_history || 'none recorded — listen for new ones'
+  out.seller_urgency = out.seller_urgency || ''
+  out.property_facing = out.property_facing || out.facing_pref || ''
+  out.ask_price = out.property_ask_price || ''
+
+  // One-line pitch like the real broker's: "title — 690 sq ft carpet, 27th floor, NE-facing, ask 195 lakhs"
+  const pitchParts: string[] = []
+  if (out.property_carpet_sqft) pitchParts.push(`${out.property_carpet_sqft} sq ft carpet`)
+  if (out.property_floor) pitchParts.push(`${out.property_floor}th floor`)
+  if (out.property_facing) pitchParts.push(`${out.property_facing}-facing`)
+  if (out.property_ask_price) pitchParts.push(`asking ${out.property_ask_price}`)
+  out.property_pitch = pitchParts.length
+    ? `${out.matched_property} — ${pitchParts.join(', ')}`
+    : `${out.matched_property} (use search_properties for specifics)`
   return out
 }
 

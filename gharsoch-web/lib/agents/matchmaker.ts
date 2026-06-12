@@ -2,6 +2,7 @@ import { runAgent } from '@/lib/runAgent';
 import { leadHasRecentOutboundCall } from '@/lib/services/callService';
 import { ObjectId } from 'mongodb';
 import { tryAcquireLeadLock } from '@/lib/services/leadLockService';
+import { matchmakerMayProspect } from '@/lib/orchestrator/rules';
 
 export function normalizeLocation(loc?: string): string {
   if (!loc) return '';
@@ -40,12 +41,17 @@ export async function runMatchmaker(leadId?: string): Promise<any> {
       const unmatchedLeads = [];
 
       for (const lead of rawLeads as any[]) {
-        if (lead.matchmaker_skip_until && new Date(lead.matchmaker_skip_until) > new Date()) {
+        // Ownership rules (lib/orchestrator/rules.ts): visit-history leads belong to
+        // the re-engager, promised callbacks to the follow-up agent, booked leads to
+        // the guardian. The matchmaker only cold-prospects leads it OWNS — replaces
+        // sole reliance on the 4h matchmaker_skip_until band-aid.
+        const verdict = matchmakerMayProspect(lead);
+        if (!verdict.allowed) {
           await ctx.db.insertOne('agent_execution_logs', {
             agent_name: 'matchmaker_skipped',
             lead_id: lead._id,
-            reason: 'reengager_recently_fired',
-            metadata: { reengage_fired_at: lead.reengage_fired_at },
+            reason: verdict.reason,
+            metadata: { reengage_fired_at: lead.reengage_fired_at, last_visit_type: lead.last_visit_type },
             created_at: new Date(),
           });
         } else {

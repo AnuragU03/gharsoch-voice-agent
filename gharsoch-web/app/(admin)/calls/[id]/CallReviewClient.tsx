@@ -136,6 +136,23 @@ export function CallReviewClient({ initialCall }: { initialCall: CallDetail }) {
                   </a>
                 </div>
               )}
+              {(call as any).call_brief && (
+                <details className="border-b bg-muted/10">
+                  <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-muted-foreground hover:text-foreground">
+                    Pre-call brief — what the agent knew going in
+                  </summary>
+                  <div className="px-4 pb-4 grid grid-cols-2 gap-x-6 gap-y-1.5 text-xs">
+                    {Object.entries((call as any).call_brief as Record<string, any>)
+                      .filter(([k, v]) => v !== '' && v != null && !['room_name', 'voice_call_id', 'call_doc_id', 'gharsoch_api_base', 'transport'].includes(k))
+                      .map(([k, v]) => (
+                        <div key={k} className="flex gap-2 min-w-0">
+                          <span className="text-muted-foreground shrink-0">{k.replace(/_/g, ' ')}:</span>
+                          <span className="truncate" title={String(v)}>{String(v)}</span>
+                        </div>
+                      ))}
+                  </div>
+                </details>
+              )}
               {(call as any).recording_url && (
                 <div className="p-4 border-b bg-muted/10">
                   <audio controls src={(call as any).recording_url} className="w-full h-10" />

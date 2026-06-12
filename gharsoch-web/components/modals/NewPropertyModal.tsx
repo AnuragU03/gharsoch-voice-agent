@@ -30,6 +30,18 @@ type PropertyFormState = {
   description: string
   amenities: string
   images: string
+  // Call-corpus pitch fields — what the voice agent quotes on calls
+  carpet_area_sqft: string
+  floor: string
+  facing: string
+  ask_price: string
+  close_price_min: string
+  close_price_max: string
+  maintenance_monthly: string
+  furnishing: string
+  balconies: string
+  seller_urgency: string
+  rent_monthly: string
 }
 
 function buildInitialState(property?: Partial<SerializedProperty> | null, entityId?: string): PropertyFormState {
@@ -47,6 +59,17 @@ function buildInitialState(property?: Partial<SerializedProperty> | null, entity
     description: property?.description || '',
     amenities: Array.isArray(property?.amenities) ? property!.amenities.join(', ') : '',
     images: Array.isArray(property?.images) ? property!.images.join(', ') : '',
+    carpet_area_sqft: (property as any)?.carpet_area_sqft ? String((property as any).carpet_area_sqft) : '',
+    floor: (property as any)?.floor ? String((property as any).floor) : '',
+    facing: (property as any)?.facing || '',
+    ask_price: (property as any)?.ask_price ? String((property as any).ask_price) : '',
+    close_price_min: (property as any)?.close_price_min ? String((property as any).close_price_min) : '',
+    close_price_max: (property as any)?.close_price_max ? String((property as any).close_price_max) : '',
+    maintenance_monthly: (property as any)?.maintenance_monthly ? String((property as any).maintenance_monthly) : '',
+    furnishing: (property as any)?.furnishing || '',
+    balconies: (property as any)?.balconies != null ? String((property as any).balconies) : '',
+    seller_urgency: (property as any)?.seller_urgency || '',
+    rent_monthly: (property as any)?.rent_monthly ? String((property as any).rent_monthly) : '',
   }
 }
 
@@ -228,6 +251,72 @@ export function NewPropertyModal({
                       <option key={status.value} value={status.value}>{status.label}</option>
                     ))}
                   </select>
+                </div>
+              </div>
+
+              {/* Voice-agent pitch fields — what the agent quotes on calls (call-corpus) */}
+              <div className="field-row">
+                <div className="field">
+                  <label>Carpet Area (sq ft)</label>
+                  <input name="carpet_area_sqft" type="number" min="0" value={form.carpet_area_sqft}
+                    onChange={(e) => setForm((c) => ({ ...c, carpet_area_sqft: e.target.value }))} placeholder="723" />
+                </div>
+                <div className="field">
+                  <label>Floor</label>
+                  <input name="floor" type="number" min="0" value={form.floor}
+                    onChange={(e) => setForm((c) => ({ ...c, floor: e.target.value }))} placeholder="27" />
+                </div>
+              </div>
+              <div className="field-row">
+                <div className="field">
+                  <label>Facing</label>
+                  <input name="facing" value={form.facing}
+                    onChange={(e) => setForm((c) => ({ ...c, facing: e.target.value }))} placeholder="north-east" />
+                </div>
+                <div className="field">
+                  <label>Balconies</label>
+                  <input name="balconies" type="number" min="0" value={form.balconies}
+                    onChange={(e) => setForm((c) => ({ ...c, balconies: e.target.value }))} placeholder="0" />
+                </div>
+              </div>
+              <div className="field-row">
+                <div className="field">
+                  <label>Ask Price (Rs)</label>
+                  <input name="ask_price" type="number" min="0" value={form.ask_price}
+                    onChange={(e) => setForm((c) => ({ ...c, ask_price: e.target.value }))} placeholder="20500000" />
+                </div>
+                <div className="field">
+                  <label>Close Band (Rs min–max)</label>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <input name="close_price_min" type="number" min="0" value={form.close_price_min}
+                      onChange={(e) => setForm((c) => ({ ...c, close_price_min: e.target.value }))} placeholder="18500000" />
+                    <input name="close_price_max" type="number" min="0" value={form.close_price_max}
+                      onChange={(e) => setForm((c) => ({ ...c, close_price_max: e.target.value }))} placeholder="19000000" />
+                  </div>
+                </div>
+              </div>
+              <div className="field-row">
+                <div className="field">
+                  <label>Maintenance (Rs/month)</label>
+                  <input name="maintenance_monthly" type="number" min="0" value={form.maintenance_monthly}
+                    onChange={(e) => setForm((c) => ({ ...c, maintenance_monthly: e.target.value }))} placeholder="8000" />
+                </div>
+                <div className="field">
+                  <label>Rent (Rs/month, if rental)</label>
+                  <input name="rent_monthly" type="number" min="0" value={form.rent_monthly}
+                    onChange={(e) => setForm((c) => ({ ...c, rent_monthly: e.target.value }))} placeholder="80000" />
+                </div>
+              </div>
+              <div className="field-row">
+                <div className="field">
+                  <label>Furnishing</label>
+                  <input name="furnishing" value={form.furnishing}
+                    onChange={(e) => setForm((c) => ({ ...c, furnishing: e.target.value }))} placeholder="3 ACs, modular kitchen, basic fittings" />
+                </div>
+                <div className="field">
+                  <label>Seller Urgency</label>
+                  <input name="seller_urgency" value={form.seller_urgency}
+                    onChange={(e) => setForm((c) => ({ ...c, seller_urgency: e.target.value }))} placeholder="sellers pressed for time" />
                 </div>
               </div>
 

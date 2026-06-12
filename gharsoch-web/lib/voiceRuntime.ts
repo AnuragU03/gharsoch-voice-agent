@@ -255,6 +255,8 @@ export async function triggerOutboundCall(
         status: 'webrtc_ready',
         voice_status: 'webrtc_ready',
         join_url: joinUrl,
+        // Pre-call brief: exactly what the agent received — surfaced in Call Review
+        call_brief: metadata,
       })
 
       opts?.logHook?.({
@@ -324,6 +326,8 @@ export async function triggerOutboundCall(
       call_status: 'room_created',
       status: 'room_created',
       voice_status: 'room_created',
+      // Pre-call brief: exactly what the agent received — surfaced in Call Review
+      call_brief: metadata,
     })
 
     const cleanName = params.customerName ? stripHonorifics(params.customerName) : 'Customer'

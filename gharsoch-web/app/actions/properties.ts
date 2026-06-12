@@ -33,6 +33,12 @@ export async function savePropertyAction(formData: FormData) {
   await requireRole(['admin', 'tech'])
   // Phase 11.5: stamp and filter properties by session.user.brokerage_id.
   const id = String(formData.get('id') || '')
+  const numOrNull = (key: string) => {
+    const raw = String(formData.get(key) ?? '').trim()
+    return raw ? Number(raw) : null
+  }
+  const strOrNull = (key: string) => String(formData.get(key) ?? '').trim() || null
+
   const payload = {
     title: String(formData.get('title') || '').trim(),
     builder: String(formData.get('builder') || '').trim(),
@@ -45,6 +51,18 @@ export async function savePropertyAction(formData: FormData) {
     status: String(formData.get('status') || 'available').trim(),
     description: String(formData.get('description') || '').trim(),
     amenities: parseAmenities(formData.get('amenities')),
+    // Call-corpus pitch fields — what the voice agent quotes on calls
+    carpet_area_sqft: numOrNull('carpet_area_sqft'),
+    floor: numOrNull('floor'),
+    facing: strOrNull('facing'),
+    ask_price: numOrNull('ask_price'),
+    close_price_min: numOrNull('close_price_min'),
+    close_price_max: numOrNull('close_price_max'),
+    maintenance_monthly: numOrNull('maintenance_monthly'),
+    furnishing: strOrNull('furnishing'),
+    balconies: numOrNull('balconies'),
+    seller_urgency: strOrNull('seller_urgency'),
+    rent_monthly: numOrNull('rent_monthly'),
   }
 
   if (!payload.title || !payload.builder || !payload.city || !payload.location || !payload.price) {

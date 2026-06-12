@@ -15,8 +15,25 @@ import { HiOutlinePlus, HiOutlineMagnifyingGlass, HiOutlineUser, HiOutlineArrowD
 import { FiTrash2, FiPhoneCall, FiEdit } from 'react-icons/fi'
 import { downloadExcel, downloadCSV } from '@/lib/download'
 import { useUserRole } from '@/lib/auth/useUserRole'
+import { decideLeadOwner } from '@/lib/orchestrator/rules'
 
 const CITIES = ['Ahmedabad', 'Bangalore', 'Mumbai', 'Delhi', 'Chennai'] as const
+
+const EMPTY_LEAD_FORM = {
+  name: '', phone: '', email: '', source: '', budget_range: '', location_pref: '',
+  property_type: '', notes: '', timeline: '', place: '', next_follow_up_date: '', followup_reason: '',
+  // Requirement spec (call-corpus): the memory-anchor data the voice agent pitches with
+  purpose: 'buy', min_carpet_sqft: '', facing_pref: '', area_reason: '',
+}
+
+/** Short labels for the orchestrator's next-call owner (lib/orchestrator/rules.ts). */
+const OWNER_BADGES: Record<string, { label: string; color: string }> = {
+  appointment_guardian: { label: 'Guardian', color: '#8b5cf6' },
+  follow_up_agent: { label: 'Follow-Up', color: '#f59e0b' },
+  dead_lead_reengager: { label: 'Re-engager', color: '#0ea5e9' },
+  matchmaker: { label: 'Matchmaker', color: '#10b981' },
+  none: { label: '—', color: '#6b7280' },
+}
 
 interface Lead {
   _id: string; name: string; phone: string; email: string; source: string
@@ -46,7 +63,7 @@ export default function LeadsSection() {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [callingId, setCallingId] = useState<string | null>(null)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
-  const [form, setForm] = useState({ name: '', phone: '', email: '', source: '', budget_range: '', location_pref: '', property_type: '', notes: '', timeline: '', place: '', next_follow_up_date: '', followup_reason: '' })
+  const [form, setForm] = useState({ ...EMPTY_LEAD_FORM })
   const { role } = useUserRole()
   const canAdd = role === 'admin' || role === 'tech' || role === 'broker'
 
@@ -71,19 +88,20 @@ export default function LeadsSection() {
   const handleSave = async () => {
     const url = '/api/leads'
     const method = editingId ? 'PUT' : 'POST'
-    const body = editingId ? { ...form, _id: editingId } : form
+    const normalized = { ...form, min_carpet_sqft: form.min_carpet_sqft ? Number(form.min_carpet_sqft) : null }
+    const body = editingId ? { ...normalized, _id: editingId } : normalized
     
     const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
     const data = await r.json()
     if (data.success) { 
       setShowAdd(false); 
-      setForm({ name: '', phone: '', email: '', source: '', budget_range: '', location_pref: '', property_type: '', notes: '', timeline: '', place: '', next_follow_up_date: '', followup_reason: '' }); 
+      setForm({ ...EMPTY_LEAD_FORM }); 
       setEditingId(null);
       fetchLeads() 
     } else if (r.status === 409 && data.reason === 'duplicate_phone') {
       if (window.confirm(data.message + '\n\nClick OK to open this lead.')) {
         setShowAdd(false)
-        setForm({ name: '', phone: '', email: '', source: '', budget_range: '', location_pref: '', property_type: '', notes: '', timeline: '', place: '', next_follow_up_date: '', followup_reason: '' })
+        setForm({ ...EMPTY_LEAD_FORM })
         setSearch(form.phone)
         fetchLeads()
       }
@@ -105,14 +123,18 @@ export default function LeadsSection() {
       timeline: lead.timeline || '',
       place: lead.place || '',
       next_follow_up_date: lead.next_follow_up_date ? new Date(lead.next_follow_up_date).toISOString().slice(0, 16) : '',
-      followup_reason: lead.followup_reason || ''
+      followup_reason: lead.followup_reason || '',
+      purpose: (lead as any).purpose || 'buy',
+      min_carpet_sqft: (lead as any).min_carpet_sqft ? String((lead as any).min_carpet_sqft) : '',
+      facing_pref: (lead as any).facing_pref || '',
+      area_reason: (lead as any).area_reason || '',
     })
     setEditingId(lead._id)
     setShowAdd(true)
   }
 
   const handleOpenAdd = () => {
-    setForm({ name: '', phone: '', email: '', source: '', budget_range: '', location_pref: '', property_type: '', notes: '', timeline: '', place: '', next_follow_up_date: '', followup_reason: '' })
+    setForm({ ...EMPTY_LEAD_FORM })
     setEditingId(null)
     setShowAdd(true)
   }
@@ -258,6 +280,15 @@ export default function LeadsSection() {
                   </Select>
                 </div>
                 <div><Label className="text-xs">Timeline</Label><Input placeholder="3 months" value={form.timeline} onChange={e => setForm(f => ({ ...f, timeline: e.target.value }))} /></div>
+                <div><Label className="text-xs">Purpose</Label>
+                  <Select value={form.purpose} onValueChange={v => setForm(f => ({ ...f, purpose: v }))}>
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent><SelectItem value="buy">Buy</SelectItem><SelectItem value="rent">Rent</SelectItem></SelectContent>
+                  </Select>
+                </div>
+                <div><Label className="text-xs">Min Carpet (sq ft)</Label><Input type="number" placeholder="700" value={form.min_carpet_sqft} onChange={e => setForm(f => ({ ...f, min_carpet_sqft: e.target.value }))} /></div>
+                <div><Label className="text-xs">Facing Preference</Label><Input placeholder="north-east" value={form.facing_pref} onChange={e => setForm(f => ({ ...f, facing_pref: e.target.value }))} /></div>
+                <div><Label className="text-xs">Area Reason</Label><Input placeholder='"relatives nearby"' value={form.area_reason} onChange={e => setForm(f => ({ ...f, area_reason: e.target.value }))} /></div>
                 <div><Label className="text-xs">Follow-up Time</Label><Input type="datetime-local" value={form.next_follow_up_date} onChange={e => setForm(f => ({ ...f, next_follow_up_date: e.target.value }))} /></div>
                 <div className="col-span-2"><Label className="text-xs">Follow-up Reason</Label><Input placeholder="Why are we following up?" value={form.followup_reason} onChange={e => setForm(f => ({ ...f, followup_reason: e.target.value }))} /></div>
                 <div className="col-span-2"><Label className="text-xs">Notes</Label><Textarea placeholder="Notes..." value={form.notes} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} rows={2} /></div>
@@ -292,7 +323,7 @@ export default function LeadsSection() {
                 aria-label="Select all"
               />
             </th>
-            {['Name','Phone','Status','Interest','Budget','Follow-up','Place','Calls'].map(h => (
+            {['Name','Phone','Status','Owner','Interest','Budget','Follow-up','Place','Calls'].map(h => (
               <th key={h} className="px-4 py-2.5 font-medium text-muted-foreground text-xs uppercase text-left">
                 {h === 'Status' ? <FilterHeader title="Status" value={statusFilter} onChange={setStatusFilter} options={['new','contacted','qualified','follow_up','lost','closed']} />
                  : h === 'Interest' ? <FilterHeader title="Interest" value={interestFilter} onChange={setInterestFilter} options={['hot','warm','cold','unknown']} />
@@ -312,6 +343,17 @@ export default function LeadsSection() {
                 <td className="px-4 py-3"><Link href={`/leads/${l._id}`} className="font-medium text-primary hover:underline">{l.name}</Link><div className="text-xs text-muted-foreground">{l.email}</div></td>
                 <td className="px-4 py-3 text-muted-foreground">{l.phone}</td>
                 <td className="px-4 py-3"><Badge variant="outline" style={{ borderColor: STATUS_COLORS[l.status], color: STATUS_COLORS[l.status] }}>{l.status}</Badge></td>
+                <td className="px-4 py-3">
+                  {(() => {
+                    const o = decideLeadOwner(l)
+                    const badge = OWNER_BADGES[o.owner] || OWNER_BADGES.none
+                    return (
+                      <Badge variant="outline" title={o.reason.replace(/_/g, ' ')} style={{ borderColor: badge.color, color: badge.color }}>
+                        {badge.label}
+                      </Badge>
+                    )
+                  })()}
+                </td>
                 <td className="px-4 py-3"><span className="text-xs font-medium flex items-center gap-1" style={{ color: INTEREST_COLORS[l.interest_level] || '#6b7280' }}><span className="w-1.5 h-1.5 rounded-full" style={{ background: INTEREST_COLORS[l.interest_level] || '#6b7280' }} />{l.interest_level}</span></td>
                 <td className="px-4 py-3 text-xs text-muted-foreground">{l.budget_range || '—'}</td>
                 <td className="px-4 py-3 text-xs">

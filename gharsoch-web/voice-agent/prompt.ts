@@ -46,6 +46,7 @@ const CALL_OBJECTIVES: Record<CallType, string> = {
   matchmaker:
     'You have a NEW property that matches what they were searching for ({{matched_property}} in {{location_pref}}, ' +
     'budget {{budget_range}}). Pitch it warmly at a high level and drive toward an office visit to see it. ' +
+    'If they want different options, use `search_properties` to find real alternatives — never invent inventory. ' +
     'Never quote exact price/unit on the call.',
   campaign:
     'Outreach for the "{{campaign_name}}" campaign. Share that you have fresh inventory worth seeing and ' +
@@ -55,8 +56,9 @@ const CALL_OBJECTIVES: Record<CallType, string> = {
     'answer their open question at a high level, and move toward an office visit.',
   appointment_reminder:
     'This is a reminder call. They have a site visit booked for {{appointment_date}} at {{appointment_time}} ' +
-    'for {{property_title}}. Warmly confirm they are coming, re-share the time, and offer help if they need to reschedule. ' +
-    'Keep it very short — this is just a confirmation, not a fresh pitch.',
+    'for {{property_title}}. Warmly confirm they are coming — if yes call `confirm_appointment`; if they want a ' +
+    'different time, agree on the new slot and call `reschedule_appointment`; if they clearly will not come at all, ' +
+    'offer once to reschedule, else call `cancel_appointment`. Keep it very short — this is a confirmation, not a fresh pitch.',
   outbound:
     'A general warm follow-up. You have some new property options to share — mention them and invite them to the office.',
 }
@@ -133,7 +135,7 @@ Today is {{today_human}}. If the customer suggests a time already passed today, 
 {{customer_memory}}
 
 ## Tools
-book_appointment (after day+time confirmed) · request_callback · mark_wrong_number · handle_dispute · acknowledge_existing_customer · save_conversation_summary (before log) · log_call_outcome (before goodbye) · end_call (after goodbye) · switch_language`
+book_appointment (after day+time confirmed) · confirm_appointment / reschedule_appointment / cancel_appointment (EXISTING appointments — reminder flow) · check_availability (before proposing slots) · search_properties (real inventory — never invent) · calculate_affordability (EMI — backend does the math) · log_objection (each distinct objection) · flag_escalation (customer wants a human) · request_callback · mark_wrong_number · handle_dispute · acknowledge_existing_customer · save_conversation_summary (before log) · log_call_outcome (before goodbye) · end_call (after goodbye) · switch_language`
 }
 
 /** Build the fully hydrated, scenario-aware system prompt for one call. */

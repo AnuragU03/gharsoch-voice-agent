@@ -1,7 +1,7 @@
 import { ObjectId } from 'mongodb'
 
 export type WhatsappMode = 'dry_run' | 'twilio_sandbox' | 'twilio_production'
-export type WhatsappMessageType = 'appointment_confirmation' | 'post_call_followup' | 'reschedule' | 'reengage_followup' | 'callback_ack' | 'manual'
+export type WhatsappMessageType = 'appointment_confirmation' | 'post_call_followup' | 'reschedule' | 'appointment_cancelled' | 'reengage_followup' | 'callback_ack' | 'manual'
 export type WhatsappDeliveryStatus =
   | 'dry_run'
   | 'sandbox_sent'

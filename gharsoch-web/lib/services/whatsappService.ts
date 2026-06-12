@@ -37,7 +37,7 @@ export interface SendWhatsappResult {
  * still allowed to a DNC-flagged lead. Everything else is treated as promotional
  * outreach and is suppressed for DNC leads.
  */
-const TRANSACTIONAL_TYPES = new Set<WhatsappMessageType>(['appointment_confirmation', 'reschedule', 'callback_ack'])
+const TRANSACTIONAL_TYPES = new Set<WhatsappMessageType>(['appointment_confirmation', 'reschedule', 'appointment_cancelled', 'callback_ack'])
 
 /** Map a lead's free-form preferred_language to a supported template language. */
 export function resolveWhatsappLanguage(value: any): WhatsappLanguage {
@@ -204,6 +204,20 @@ export const whatsappService = {
     }
 
     return `Hi ${lead.name},\n\nYour appointment has been successfully rescheduled.\nNew Details:\n📅 Date: ${newDate}\n🕒 Time: ${newTime}\n\nSee you then!\nGharSoch Team`
+  },
+
+  renderCancellation(lead: SerializedLead, appointment: SerializedAppointment, lang: WhatsappLanguage = 'en'): string {
+    const time = new Date(appointment.scheduled_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', hour12: true })
+    const date = new Date(appointment.scheduled_at).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', month: 'short', day: 'numeric' })
+    const property = appointment.property_title || 'the property'
+
+    if (lang === 'marathi_hinglish') {
+      return `Namaskar ${lead.name},\n\nTumchi ${property} chi visit (${date}, ${time}) cancel zali aahe.\nParat book karaychi asel tar yach WhatsApp var reply kara.\n\n- GharSoch Team`
+    }
+    if (lang === 'hi' || lang === 'hinglish') {
+      return `Namaste ${lead.name},\n\nAapki ${property} ki appointment (${date}, ${time}) cancel ho gayi hai.\nDobara book karni ho toh isi WhatsApp par reply karein.\n\nGharSoch Team`
+    }
+    return `Hi ${lead.name},\n\nYour appointment for ${property} (${date}, ${time}) has been cancelled.\nReply here anytime to rebook.\n\nGharSoch Team`
   },
 
   /**

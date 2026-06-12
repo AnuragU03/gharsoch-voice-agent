@@ -141,11 +141,23 @@ export default defineAgent({
 
     // ── Teardown (idempotent) ─────────────────────────────────────────────
     let disconnecting = false
+    let sessionRef: voice.AgentSession | null = null
     const hangup = (delaySeconds: number) => {
       if (disconnecting) return
       disconnecting = true
       void (async () => {
         await sleep(delaySeconds * 1000)
+        // Let the goodbye finish playing before tearing the room down (bounded),
+        // so the customer hears the full closing line instead of a mid-word cut.
+        try {
+          const speech: any = (sessionRef as any)?.currentSpeech
+          if (speech?.waitForPlayout) {
+            await Promise.race([speech.waitForPlayout(), sleep(10_000)])
+            await sleep(300)
+          }
+        } catch {
+          // playout wait is best-effort
+        }
         try {
           await ctx.deleteRoom()
           console.log(`[voice-agent] room deleted: ${roomName}`)
@@ -186,6 +198,7 @@ export default defineAgent({
       },
     })
 
+    sessionRef = session
     await session.start({ agent, room: ctx.room })
 
     // WebRTC test transport: the "customer" is a human clicking a browser link,

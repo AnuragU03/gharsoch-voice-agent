@@ -24,6 +24,9 @@ export interface Lead {
   availability_window: string
   availability_days: string[]
   interest_level: string
+  /** Marks one of the broker's existing warm relationships (imported warm list).
+   *  Routes to the generic warm re-engage playbook, never cold matchmaker prospecting. */
+  is_warm_lead?: boolean
   qualification_status: string
   lead_score: number
   last_contacted_at: Date | null

@@ -480,6 +480,11 @@ export async function triggerReengageCall(params: {
   propertyFacing?: string
   propertyAskPrice?: string
   sellerUrgency?: string
+  // Generic warm mode (no per-lead history — the 5000-warm-lead reality):
+  // when true, the prompt uses the deliberately generic 4-step warm playbook
+  // and pitches genericInventoryPitch instead of a specific past property.
+  warmGeneric?: boolean
+  genericInventoryPitch?: string
 }, opts?: { logHook?: VoiceLogHook }): Promise<VoiceCallResponse> {
   return triggerOutboundCall({
     customerPhone: params.phone,
@@ -490,6 +495,8 @@ export async function triggerReengageCall(params: {
     leadId: params.leadId,
     metadata: {
       call_purpose: 'reengage',
+      warm_generic: params.warmGeneric ? 'true' : '',
+      generic_inventory_pitch: params.genericInventoryPitch || '',
       customer_name: params.name,
       visit_type: params.visitType,
       last_visit_property: params.lastVisitProperty,

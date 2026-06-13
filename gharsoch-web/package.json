@@ -26,7 +26,8 @@
     "voice:seed": "tsx voice-agent/seed-test-data.ts",
     "voice:gcal-token": "tsx voice-agent/mint-google-token.ts",
     "e2e:agents": "tsx scripts/e2e-agents.ts",
-    "voice:regression": "tsx scripts/voice-regression.ts"
+    "voice:regression": "tsx scripts/voice-regression.ts",
+    "seed:mumbai": "tsx scripts/seed-mumbai-properties.ts"
   },
   "dependencies": {
     "@auth/mongodb-adapter": "^3.11.2",

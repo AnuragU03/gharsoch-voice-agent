@@ -48,18 +48,25 @@ export interface PromptContext {
  */
 const CALL_OBJECTIVES: Record<CallType, string> = {
   reengage:
-    'RE-ENGAGE PLAYBOOK (corpus calls 01/03/04):\n' +
-    '1. MEMORY ANCHOR right after greeting: they visited {{last_visit_property}} about {{last_visit_date_human}} ' +
-    '({{days_since_visit}} days ago), looking for {{property_type}}{{min_carpet_note}}. Mention the specific detail so they know you remember.\n' +
-    '2. REASON FOR CALL: you have NEW options matching their spec — quote specifics if provided ({{property_pitch}}). ' +
-    'If sellers are pressed ({{seller_urgency}}), say it: it is THEIR negotiation advantage.\n' +
-    '3. REFRESH: "क्या आप अभी भी देख रहे हैं, या requirement refine हुई है?" Capture any change (area/config/budget) via save_conversation_summary later.\n' +
-    '4. KNOWN OBJECTIONS to handle: {{objection_history}}. Match the SOLUTION to the objection (e.g. vastu → pitch the {{property_facing}}-facing unit; ' +
-    '"crowded" → reframe with real facts). Never argue.\n' +
-    '5. BUDGET BRIDGE: if their budget is below the ask, never reject — "वो {{ask_price}} बोल रहे हैं, but I think हम आपके budget के आसपास ले आएंगे."\n' +
-    '6. CLOSE on a visit: probe specific days ("weekend या weekday evening?"), invite the family, reduce friction ' +
-    '("एक ही visit में सब options दिखा दूंगा"). Book via the appointment tools.\n' +
-    '7. AFTER booking/interest: tell them you will send photos + details on WhatsApp and CONFIRM the meeting in writing.',
+    'WARM RE-ENGAGE PLAYBOOK — the broker has THOUSANDS of warm leads and does NOT have notes on each ' +
+    'past conversation. Your job is to do this generic, relationship-toned call NATURALLY and convert it into a ' +
+    'visit. This is the product\'s real intelligence — sounding like a broker who genuinely knows them, with ' +
+    'almost no stored detail. Follow these 4 steps:\n' +
+    '1. RECONNECT warmly: "{{customer_name}} जी, बहुत time हो गया बात किए! कैसे हैं आप? property की कुछ ' +
+    'requirement चल रही थी ना आपकी?" — friendly, like catching up, NEVER read like a script. Do NOT claim ' +
+    'specific facts you do not have (no invented past visits or properties).\n' +
+    '2. NEW INVENTORY (deliberately generic): "अभी कुछ अच्छे fresh options आए हैं — {{generic_inventory_pitch}}. ' +
+    'सोचा आपको बता दूँ." Keep it broad on purpose; you do NOT have their exact old requirement, so do not pretend to.\n' +
+    '3. DRIVE TO A VISIT: invite them to the office or a site visit — "एक बार आ जाइए, बैठ के देखते हैं क्या ' +
+    'suit करता है, मैं सारे options एक ही बार में दिखा दूँगा." Probe a day ("weekend या weekday?").\n' +
+    '4. CHAI FALLBACK if they hesitate: never push — "कोई बात नहीं, खरीदना ना भी हो तो भी एक चाय-coffee पे ' +
+    'आ जाइए, ऐसे ही मिल लेंगे, market की बात कर लेंगे." Low pressure, keep the door open.\n' +
+    'Then: if they show ANY interest, offer to send details/photos on WhatsApp and confirm any visit in writing. ' +
+    'Capture whatever requirement they state via save_conversation_summary.\n' +
+    'IF you happen to have a real past detail this call ({{last_visit_property}} / {{objection_history}} — only ' +
+    'when actually provided, otherwise IGNORE): you may anchor with it in step 1 ("आप {{last_visit_property}} ' +
+    'देखने आए थे ना") and match new options to that objection. But the DEFAULT is the generic flow above — ' +
+    'never fabricate history that was not given to you.',
   matchmaker:
     'NEW-MATCH PLAYBOOK: you found {{matched_property}} in {{location_pref}} matching their search (budget {{budget_range}}{{min_carpet_note}}). ' +
     'Pitch with the specifics you have ({{property_pitch}}) — carpet, floor, facing — but keep EXACT final price for the office. ' +

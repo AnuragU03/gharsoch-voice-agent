@@ -3,7 +3,10 @@
 import { updateSystemConfig } from '@/lib/services/systemConfigService'
 import { requireRole } from '@/lib/auth'
 
-export async function updateSettingAction(key: string, value: boolean | string | number) {
+export async function updateSettingAction(
+  key: string,
+  value: boolean | string | number | string[] | Record<string, unknown>
+) {
   await requireRole(['admin', 'tech'])
   // Phase 11.5: decide whether system_config remains global or becomes brokerage-scoped.
   const result = await updateSystemConfig(key, value)

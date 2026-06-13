@@ -42,6 +42,21 @@ export function hasVisitHistory(lead: any): boolean {
   return Boolean(lead?.last_visit_property_id && lead?.last_visit_date && lead?.last_visit_type)
 }
 
+/**
+ * A "warm" lead is one of the broker's thousands of existing relationships — no
+ * digitized history, but known and worth a generic re-engagement call (NOT cold
+ * prospecting). Marked at import via is_warm_lead / source='broker_warm_list',
+ * or an explicit interest_level of 'warm'/'hot'.
+ */
+export function isWarmLead(lead: any): boolean {
+  return Boolean(
+    lead?.is_warm_lead === true ||
+    lead?.source === 'broker_warm_list' ||
+    lead?.interest_level === 'warm' ||
+    lead?.interest_level === 'hot'
+  )
+}
+
 const TERMINAL_STATUSES = ['closed', 'lost', 'not_interested', 'wrong_number']
 
 /**
@@ -68,11 +83,18 @@ export function decideLeadOwner(lead: any): OwnershipDecision {
     return { owner: 'follow_up_agent', reason: 'callback_promised_and_due', injectPropertyContext: true }
   }
 
-  // R3 — visit history ⇒ the re-engager owns the dial. The matchmaker NEVER cold-calls
-  // these leads; instead its matched-property context rides along in the re-engage call
-  // (corpus call 03: objection → pivot to new options happens inside ONE call).
+  // R3 — visit history ⇒ the re-engager owns the dial, personalized with the past
+  // property + objections (corpus call 03: objection → pivot to new options in ONE call).
   if (hasVisitHistory(lead)) {
     return { owner: 'dead_lead_reengager', reason: 'visit_history_relationship', injectPropertyContext: true }
+  }
+
+  // R3.5 — warm relationship WITHOUT digitized history (the broker's 5000 warm leads):
+  // the re-engager owns the dial too, but runs the GENERIC warm playbook (reconnect →
+  // generic new-inventory pitch → visit → chai). NOT cold-prospected by the matchmaker.
+  // injectPropertyContext=false: there is no specific property to anchor on.
+  if (isWarmLead(lead)) {
+    return { owner: 'dead_lead_reengager', reason: 'warm_lead_generic', injectPropertyContext: false }
   }
 
   // R4 — temporal guard left by a recent re-engage fire (kept for safety even though

@@ -3,8 +3,6 @@
 import { revalidatePath } from 'next/cache';
 import { ObjectId } from 'mongodb';
 
-import { runClientLeadConverter } from '@/lib/agents/clientLeadConverter';
-import { runMatchmakerForLead } from '@/lib/agents/matchmaker';
 import { auth, requireRole } from '@/lib/auth';
 import { requireBrokerId, BrokerScopeMissingError } from '@/lib/auth/requireBroker';
 import { getCollection } from '@/lib/mongodb';
@@ -97,16 +95,11 @@ export async function createClientAction(formData: FormData) {
       broker_id: brokerId,
     });
 
-    queueMicrotask(async () => {
-      try {
-        const result = await runClientLeadConverter(client._id!.toString());
-        if (result.lead_id && !result.rejected && result.score && result.score >= 60) {
-          await runMatchmakerForLead(result.lead_id);
-        }
-      } catch (error) {
-        console.error('Converter pipeline failed:', error);
-      }
-    });
+    // Orchestrator-governed fan-out: converter qualifies → emits lead.qualified →
+    // confidence gate decides the matchmaker dial. (Replaces the inline
+    // converter→matchmaker chain so this action isn't a second routing authority.)
+    const { dispatchEvent } = await import('@/lib/orchestrator');
+    dispatchEvent({ type: 'client.created', clientId: client._id!.toString() });
 
     revalidatePath('/clients');
     revalidatePath('/ai-operations');

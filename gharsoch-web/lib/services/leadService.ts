@@ -295,14 +295,15 @@ export async function createLead(input: CreateLeadInput): Promise<CreateLeadResu
 
   const result = await leads.insertOne(leadDoc as any);
 
-  // G7: fire-and-forget re-engager eligibility check if visit data present
+  // G7: visit-history leads belong to the re-engager (rules R3). Routed through
+  // the orchestrator's lead.created event — same behavior as the old direct
+  // checkAndFireReengage hook, but governed/logged in ONE place.
   if (hasVisitHistory) {
-    import('@/lib/services/reengagerService')
-      .then(({ checkAndFireReengage }) =>
-        checkAndFireReengage(result.insertedId.toString())
+    import('@/lib/orchestrator')
+      .then(({ dispatchEvent }) =>
+        dispatchEvent({ type: 'lead.created', leadId: result.insertedId.toString(), hasVisitHistory: true })
       )
-      .then((res) => console.log('[leadService.create] Re-engage trigger result:', res))
-      .catch((err) => console.error('[leadService.create] Re-engage trigger failed:', err.message))
+      .catch((err) => console.error('[leadService.create] lead.created dispatch failed:', err.message))
   }
 
   return { 

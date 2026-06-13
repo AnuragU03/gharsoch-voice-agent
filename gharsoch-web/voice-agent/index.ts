@@ -138,7 +138,23 @@ export default defineAgent({
     console.log(`[voice-agent] joining ${roomName} | ${customerName} (${customerPhone}) | type=${callType} lang=${preferredLanguage}`)
 
     // ── Prompt: scenario objective + real customer memory from call history ──
-    const customerMemory = await getCustomerMemory(customerPhone)
+    // Two memory layers: recent call summaries (by phone) + cross-agent notes
+    // (agent_conversations) so call N sounds like a continuation of call N-1
+    // even when a different agent owned the previous dial.
+    let customerMemory = await getCustomerMemory(customerPhone)
+    if (metadata.lead_id) {
+      try {
+        const { getLeadConversationContext } = await import('@/lib/orchestrator/memory')
+        const teamNotes = await getLeadConversationContext(String(metadata.lead_id))
+        if (teamNotes) {
+          customerMemory = customerMemory
+            ? `${customerMemory}\nTeam notes:\n${teamNotes}`
+            : `Team notes:\n${teamNotes}`
+        }
+      } catch (err) {
+        console.warn('[voice-agent] team-notes fetch failed:', (err as Error).message)
+      }
+    }
     const brokerName = metadata.broker_name || process.env.VOICE_BROKER_NAME || 'GharSoch Advisor'
     const agencyName = metadata.agency_name || process.env.WHATSAPP_BRAND_NAME || 'GharSoch'
     const systemPrompt = buildSystemPrompt({
@@ -399,6 +415,16 @@ export default defineAgent({
       if (silenceTimer) clearTimeout(silenceTimer)
       const durationSeconds = (Date.now() - callStart) / 1000
       await finalizeCall(roomName, durationSeconds)
+      // Post-Call Reconciler: lead state machine + cross-agent memory. Awaited
+      // INLINE (not via dispatchEvent's background fire) because the job process
+      // exits right after shutdown — a backgrounded write would be killed mid-flight.
+      try {
+        const { reconcilePostCall } = await import('@/lib/orchestrator/postCall')
+        const result = await reconcilePostCall(roomName)
+        console.log('[voice-agent] post-call reconcile:', JSON.stringify(result))
+      } catch (err) {
+        console.error('[voice-agent] post-call reconcile failed:', (err as Error).message)
+      }
       console.log(`[voice-agent] call ended for ${customerPhone} — ${durationSeconds.toFixed(1)}s`)
     })
 

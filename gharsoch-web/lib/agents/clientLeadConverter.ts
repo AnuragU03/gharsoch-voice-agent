@@ -107,9 +107,19 @@ export async function runClientLeadConverter(clientId: string): Promise<{ runId:
       if (client.last_visit_type) {
         console.log(`[clientLeadConverter] Re-engager will auto-fire via leadService.create() hook`)
         console.log(`[clientLeadConverter] Matchmaker will skip for 4hrs due to reengage gate`)
+      } else {
+        // Fresh lead (no relationship): emit lead.qualified — the orchestrator's
+        // confidence gate decides whether the matchmaker dials now or nurture keeps it.
+        // Lazy import: the fleet registry imports this module, so a static import would cycle.
+        try {
+          const { dispatchEvent } = await import('@/lib/orchestrator')
+          dispatchEvent({ type: 'lead.qualified', leadId: leadId.toString(), score: parsed.score })
+        } catch (err) {
+          console.error('[clientLeadConverter] lead.qualified dispatch failed:', (err as Error).message)
+        }
       }
 
-      await ctx.think('result_analysis', `Converted client ${client.name} → lead ${leadId} with score ${parsed.score}. Matchmaker will be triggered separately by the route.`)
+      await ctx.think('result_analysis', `Converted client ${client.name} → lead ${leadId} with score ${parsed.score}. Routed via orchestrator lead.qualified (confidence gate).`)
 
       return { 
         lead_id: leadId.toString(), 

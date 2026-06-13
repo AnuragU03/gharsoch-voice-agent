@@ -35,6 +35,8 @@ import {
   DEFAULT_LANGUAGE,
   GREETING_TEXTS,
   INACTIVITY_WATCHDOG_INTERVAL_SECONDS,
+  INBOUND_GREETING_KNOWN_TEXTS,
+  INBOUND_GREETING_TEXTS,
   MANAGED_ROOM_PREFIXES,
   MAX_CALL_DURATION_SECONDS,
   SILENCE_PROMPTS,
@@ -42,6 +44,7 @@ import {
   WRAPUP_PROMPTS,
 } from './constants'
 import { appendTranscript, finalizeCall, getCustomerMemory, markCallActive } from './callLog'
+import { INBOUND_ROOM_PREFIX, prepareInboundCall } from './inbound'
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
@@ -104,13 +107,27 @@ export default defineAgent({
       return
     }
 
-    const metadata: Record<string, any> = (() => {
+    let metadata: Record<string, any> = (() => {
       try {
         return JSON.parse(ctx.room.metadata || '{}')
       } catch {
         return {}
       }
     })()
+
+    // ── Inbound: the dispatch rule created this room, so the brief is built here
+    // (caller lookup → call doc → synthesized metadata) instead of by voiceRuntime.
+    const isInbound = roomName.startsWith(INBOUND_ROOM_PREFIX)
+    let inboundKnownLead = false
+    if (isInbound) {
+      const inbound = await prepareInboundCall(ctx, roomName)
+      if (!inbound) {
+        ctx.shutdown('inbound caller never joined')
+        return
+      }
+      metadata = { ...inbound.metadata, ...metadata }
+      inboundKnownLead = inbound.knownLead
+    }
 
     const customerName = metadata.customer_name || 'Customer'
     const customerPhone = metadata.customer_phone || ''
@@ -246,7 +263,12 @@ export default defineAgent({
     // Agent speaks first — DETERMINISTIC greeting via say() (no LLM, no tools on
     // turn 1). The model only engages once the customer actually replies, which
     // stops weak models from logging an outcome / hanging up before the call begins.
-    const greeting = (GREETING_TEXTS[preferredLanguage] || GREETING_TEXTS[DEFAULT_LANGUAGE]!)
+    // Inbound flips the shape: we are ANSWERING their call, so identify the agency
+    // first and ask how to help (by-name variant when the caller is a known lead).
+    const greetingTable = isInbound
+      ? (inboundKnownLead ? INBOUND_GREETING_KNOWN_TEXTS : INBOUND_GREETING_TEXTS)
+      : GREETING_TEXTS
+    const greeting = (greetingTable[preferredLanguage] || greetingTable[DEFAULT_LANGUAGE]!)
       .replace('{customer_name}', customerName)
       .replace('{broker_name}', brokerName)
       .replace('{agency_name}', agencyName)

@@ -22,6 +22,7 @@
     "voice:test": "tsx voice-agent/test-browser-call.ts",
     "voice:call": "tsx voice-agent/test-phone-call.ts",
     "voice:trunk:sip": "tsx voice-agent/setup-sip-trunk.ts",
+    "voice:inbound": "tsx voice-agent/setup-inbound.ts",
     "voice:seed": "tsx voice-agent/seed-test-data.ts",
     "voice:gcal-token": "tsx voice-agent/mint-google-token.ts"
   },

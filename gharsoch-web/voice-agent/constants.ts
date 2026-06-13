@@ -28,6 +28,26 @@ export const GREETING_TEXTS: Record<string, string> = {
   'hi-EN': 'हैलो {customer_name} जी! मैं {broker_name} बोल रहा हूँ, {agency_name} से। कैसे हैं आप?',
 }
 
+/**
+ * Inbound answering greetings — WE are picking up THEIR call, so the shape flips:
+ * identify the agency first, then ask how to help (corpus call 05: the broker
+ * answers, then qualifies what the caller saw/wants). Known leads get the
+ * by-name variant so the relationship carries into the first sentence.
+ */
+export const INBOUND_GREETING_TEXTS: Record<string, string> = {
+  'hi-IN': 'नमस्ते, {agency_name} में आपका स्वागत है! मैं {broker_name} बोल रहा हूँ। बताइए, मैं आपकी कैसे मदद कर सकता हूँ?',
+  'mr-IN': 'नमस्कार, {agency_name} मध्ये आपले स्वागत आहे! मी {broker_name} बोलतोय. बोला, मी तुमची कशी मदत करू शकतो?',
+  'en-IN': 'Hello, thank you for calling {agency_name}! This is {broker_name}. How may I help you today?',
+  'hi-EN': 'नमस्ते, {agency_name} में आपका स्वागत है! मैं {broker_name} बोल रहा हूँ। बताइए, कैसे मदद कर सकता हूँ?',
+}
+
+export const INBOUND_GREETING_KNOWN_TEXTS: Record<string, string> = {
+  'hi-IN': 'नमस्ते {customer_name} जी, {agency_name} से {broker_name} बोल रहा हूँ। अच्छा लगा आपने कॉल किया! बताइए, कैसे मदद कर सकता हूँ?',
+  'mr-IN': 'नमस्कार {customer_name} जी, {agency_name} कडून {broker_name} बोलतोय. छान वाटलं तुम्ही कॉल केला! बोला, कशी मदत करू?',
+  'en-IN': 'Hello {customer_name}, this is {broker_name} from {agency_name}. Good to hear from you! How can I help?',
+  'hi-EN': 'नमस्ते {customer_name} जी, {agency_name} से {broker_name} बोल रहा हूँ। बताइए, कैसे मदद कर सकता हूँ?',
+}
+
 /** Greeting instruction per language. {customer_name}/{broker_name}/{agency_name} filled at runtime. */
 export const GREETINGS: Record<string, string> = {
   'hi-IN':

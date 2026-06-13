@@ -71,7 +71,6 @@ export async function POST(request: NextRequest) {
             { $or: [
               { is_warm_lead: true },
               { source: 'broker_warm_list' },
-              { interest_level: { $in: ['warm', 'hot'] } },
             ]},
             // exclude the ones already handled by Path A (they have visit data)
             { $or: [

@@ -92,7 +92,7 @@ export const propertyService = {
 
     const properties = (await collection.find(filter).toArray())
       .sort(byRecentTimestamp)
-      .slice(0, options.limit || 60)
+      .slice(0, options.limit || 500)
 
     return properties.map(serializeProperty)
   },

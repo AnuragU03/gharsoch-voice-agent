@@ -185,7 +185,7 @@ export function NewPropertyModal({
                       name="city"
                       value={form.city}
                       onChange={(event) => setForm((current) => ({ ...current, city: event.target.value }))}
-                      placeholder="Bangalore"
+                      placeholder="Mumbai"
                       required
                     />
                   </div>
@@ -210,7 +210,7 @@ export function NewPropertyModal({
                     name="location"
                     value={form.location}
                     onChange={(event) => setForm((current) => ({ ...current, location: event.target.value }))}
-                    placeholder="Whitefield"
+                    placeholder="Andheri West"
                     required
                   />
                 </div>

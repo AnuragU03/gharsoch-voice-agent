@@ -84,6 +84,7 @@ export async function runClientLeadConverter(clientId: string): Promise<{ runId:
         ...(client.min_carpet_sqft != null ? { min_carpet_sqft: client.min_carpet_sqft } : {}),
         ...(client.facing_pref ? { facing_pref: client.facing_pref } : {}),
         ...(client.area_reason ? { area_reason: client.area_reason } : {}),
+        ...(client.is_warm_lead ? { is_warm_lead: true } : {}),
         source: client.source ?? 'client_converter',
         interest_level: parsed.score >= 75 ? 'hot' : parsed.score >= 60 ? 'warm' : 'cold',
         lead_score: parsed.score,
@@ -117,10 +118,18 @@ export async function runClientLeadConverter(clientId: string): Promise<{ runId:
       if (client.last_visit_type) {
         console.log(`[clientLeadConverter] Re-engager will auto-fire via leadService.create() hook`)
         console.log(`[clientLeadConverter] Matchmaker will skip for 4hrs due to reengage gate`)
+      } else if (client.is_warm_lead) {
+        // Warm relationship, no visit history → generic warm re-engage call, NOT
+        // cold matchmaker prospecting. Lazy import avoids a fleet import cycle.
+        try {
+          const { dispatchEvent } = await import('@/lib/orchestrator')
+          dispatchEvent({ type: 'lead.created', leadId: leadId.toString(), isWarm: true })
+        } catch (err) {
+          console.error('[clientLeadConverter] warm lead.created dispatch failed:', (err as Error).message)
+        }
       } else {
-        // Fresh lead (no relationship): emit lead.qualified — the orchestrator's
-        // confidence gate decides whether the matchmaker dials now or nurture keeps it.
-        // Lazy import: the fleet registry imports this module, so a static import would cycle.
+        // Fresh COLD lead: emit lead.qualified — the orchestrator's confidence gate
+        // decides whether the matchmaker dials now or nurture keeps it.
         try {
           const { dispatchEvent } = await import('@/lib/orchestrator')
           dispatchEvent({ type: 'lead.qualified', leadId: leadId.toString(), score: parsed.score })

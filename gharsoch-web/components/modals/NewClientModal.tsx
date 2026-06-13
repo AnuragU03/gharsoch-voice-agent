@@ -66,6 +66,11 @@ export function NewClientModal({ open, onClose, initialData, entityId }: Props) 
   const [loading, setLoading] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
   const [showEngagement, setShowEngagement] = useState(false)
+  const [showSpec, setShowSpec] = useState(false)
+  // Warm contact = an existing relationship the broker already knows. The generic
+  // warm agent needs no requirement data — just name + phone — so warm hides the
+  // qualification fields entirely (you fill those only for fresh enquiries).
+  const [isWarm, setIsWarm] = useState(false)
   const [properties, setProperties] = useState<Array<{ _id: string; title: string; location: string }>>([])
 
   useEffect(() => {
@@ -80,6 +85,8 @@ export function NewClientModal({ open, onClose, initialData, entityId }: Props) 
       setForm(buildInitialState(initialData, entityId))
       setErrorMsg('')
       setShowEngagement(false)
+      setShowSpec(false)
+      setIsWarm(Boolean((initialData as any)?.is_warm_lead))
     }
   }, [entityId, initialData, open])
 
@@ -115,10 +122,29 @@ export function NewClientModal({ open, onClose, initialData, entityId }: Props) 
 
         <form onSubmit={handleSubmit} className="space-y-4 py-4">
           <input type="hidden" name="id" value={form.id} />
+          <input type="hidden" name="is_warm_lead" value={isWarm ? 'true' : ''} />
 
           {errorMsg ? (
             <div className="text-sm font-medium text-red">{errorMsg}</div>
           ) : null}
+
+          {/* Lead type — warm contact needs almost nothing; fresh enquiry gets the qualification fields */}
+          {!isEditMode && (
+            <label className="flex items-start gap-3 rounded-md border border-hairline bg-surface-2 px-3 py-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={isWarm}
+                onChange={(e) => setIsWarm(e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-[var(--accent)]"
+              />
+              <span className="text-sm">
+                <span className="font-medium">Warm contact</span>
+                <span className="block text-xs text-ink-3 mt-0.5">
+                  Someone you already know. The AI does a generic catch-up call — just name &amp; phone needed.
+                </span>
+              </span>
+            </label>
+          )}
 
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
@@ -179,6 +205,9 @@ export function NewClientModal({ open, onClose, initialData, entityId }: Props) 
             )}
           </div>
 
+          {/* Qualification fields — only for fresh enquiries. Warm contacts skip all of this. */}
+          {!isWarm && (
+          <>
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
               <label htmlFor="property_type" className="text-sm font-medium">Property Type</label>
@@ -220,7 +249,17 @@ export function NewClientModal({ open, onClose, initialData, entityId }: Props) 
             />
           </div>
 
-          {/* Requirement spec — drives the voice agent's qualification + pitch matching */}
+          {/* Requirement spec — drives the matchmaker pitch. Collapsed by default; fill if known. */}
+          <div className="space-y-3 border-t border-hairline pt-4">
+          <button
+            type="button"
+            onClick={() => setShowSpec(!showSpec)}
+            className="flex items-center gap-2 text-sm text-ink-2 hover:text-ink transition-colors"
+          >
+            {showSpec ? '▼' : '▶'} Requirement details (optional)
+          </button>
+          {showSpec && (
+          <>
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
               <label htmlFor="purpose" className="text-sm font-medium">Purpose</label>
@@ -267,12 +306,15 @@ export function NewClientModal({ open, onClose, initialData, entityId }: Props) 
               <input
                 id="area_reason"
                 name="area_reason"
-                placeholder="e.g. office in Powai, kids' school"
+                placeholder="e.g. office nearby, kids' school"
                 value={form.area_reason}
                 onChange={(event) => setForm((current) => ({ ...current, area_reason: event.target.value }))}
                 className="flex h-10 w-full rounded-md border border-hairline bg-surface-2 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent-soft"
               />
             </div>
+          </div>
+          </>
+          )}
           </div>
 
           <div className="space-y-2">
@@ -356,6 +398,8 @@ export function NewClientModal({ open, onClose, initialData, entityId }: Props) 
                 </div>
               )}
             </div>
+          )}
+          </>
           )}
 
           <DialogFooter className="mt-6">

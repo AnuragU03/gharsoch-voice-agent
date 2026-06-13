@@ -40,7 +40,7 @@ export const MATCHMAKER_CONFIDENCE_THRESHOLD = 60
 /** Discriminated business events the orchestrator routes. */
 export type FleetEvent =
   | { type: 'client.created'; clientId: string }
-  | { type: 'lead.created'; leadId: string; hasVisitHistory?: boolean }
+  | { type: 'lead.created'; leadId: string; hasVisitHistory?: boolean; isWarm?: boolean }
   | { type: 'lead.qualified'; leadId: string; score?: number }
   | { type: 'property.created'; propertyId?: string }
   | { type: 'property.price_dropped'; propertyId: string; payload?: Record<string, any> }
@@ -104,10 +104,10 @@ export function dispatchEvent(event: FleetEvent): DispatchResult {
       break
 
     case 'lead.created':
-      // Ownership rules (./rules.ts): visit-history leads → re-engager (ONE call
-      // that carries matchmaker-style property context); fresh leads → matchmaker.
-      // Same rules the matchmaker cron uses, so routing can never disagree with it.
-      if (event.hasVisitHistory) {
+      // Ownership rules (./rules.ts): visit-history OR warm leads → re-engager
+      // (visit-history = personalized call; warm = generic catch-up call); fresh
+      // cold leads → matchmaker. Same rules the matchmaker cron uses.
+      if (event.hasVisitHistory || event.isWarm) {
         fire('dead_lead_reengager', { leadId: event.leadId })
       } else {
         fire('matchmaker', { leadId: event.leadId })

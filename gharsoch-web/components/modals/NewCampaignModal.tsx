@@ -7,8 +7,10 @@ import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { createCampaignAction } from '@/app/actions/campaigns'
 import { toast } from '@/lib/toast'
 
-const ASSISTANTS = ['Sunrise Property-outbound']
-const SCRIPT_TEMPLATES = ['premium-pitch-v2', 'cold-outreach-v1', 're-engage-v3']
+// Post-Vapi: there is ONE scenario-driven LiveKit voice agent (not multiple
+// provider assistants). Templates map to its call-type playbooks (voice-agent/prompt.ts).
+const ASSISTANTS = ['GharSoch Voice (LiveKit)']
+const SCRIPT_TEMPLATES = ['warm-reengage', 'matchmaker-pitch', 'cold-outreach', 'follow-up']
 
 type CampaignFormState = {
   name: string

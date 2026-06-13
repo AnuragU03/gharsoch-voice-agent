@@ -3,6 +3,8 @@ import { ObjectId } from 'mongodb'
 import { runAgent, type AgentRunContext } from '@/lib/runAgent'
 import { tryAcquireLeadLock, releaseLeadLock } from './leadLockService'
 import { leadHasRecentOutboundCall } from './callService'
+import { hasVisitHistory, isWarmLead } from '@/lib/orchestrator/rules'
+import { getSystemConfig, formatGenericInventoryPitch } from './systemConfigService'
 
 const DB_NAME = process.env.MONGODB_DB || 'test'
 const REENGAGE_INTERVAL_DAYS = parseInt(process.env.REENGAGE_INTERVAL_DAYS || '60', 10)
@@ -54,8 +56,11 @@ export async function checkEligibility(lead: any): Promise<{ eligible: boolean; 
     return { eligible: false, reason: 'lead_terminal_status' }
   }
 
-  if (!lead.last_visit_property_id || !lead.last_visit_date || !lead.last_visit_type) {
-    return { eligible: false, reason: 'no_visit_history' }
+  // The re-engager now serves BOTH personalized (visit history) and generic-warm
+  // leads. Eligible if either applies; only fully-cold leads with no relationship
+  // fall through to the matchmaker instead.
+  if (!hasVisitHistory(lead) && !isWarmLead(lead)) {
+    return { eligible: false, reason: 'not_warm_no_history' }
   }
 
   // Source-aware cooldown — only checks reengage-type calls, not matchmaker/campaign
@@ -157,27 +162,47 @@ async function fireReengage(ctx: AgentRunContext, lead: any): Promise<ReengageRe
     const brokerName = broker?.name || 'Aapka broker'
     const brokerPhone = broker?.phone || ''
 
-    // Resolve property info
-    const property = lead.last_visit_property_id
+    // Two modes: PERSONALIZED (real visit history) vs GENERIC WARM (no digitized
+    // history — the 5000-warm-lead reality). Generic is the common case.
+    const personalized = hasVisitHistory(lead)
+
+    // Resolve property info only when we actually have a past property to anchor on.
+    const property = personalized && lead.last_visit_property_id
       ? await ctx.db.findOne<any>('properties', { _id: new ObjectId(lead.last_visit_property_id) }).catch(() => null)
       : null
 
-    const daysSinceVisit = Math.floor(
-      (Date.now() - new Date(lead.last_visit_date).getTime()) / (1000 * 60 * 60 * 24)
-    )
+    const daysSinceVisit = personalized
+      ? Math.floor((Date.now() - new Date(lead.last_visit_date).getTime()) / (1000 * 60 * 60 * 24))
+      : 0
+
+    // The generic pitch the agent speaks ("2 to 4 BHK options, ₹2 to 5 crore around …"),
+    // from the broker-set Settings → never invented per-lead.
+    let genericInventoryPitch = ''
+    if (!personalized) {
+      try {
+        const cfg = await getSystemConfig()
+        genericInventoryPitch = formatGenericInventoryPitch(cfg.generic_inventory)
+      } catch {
+        genericInventoryPitch = '2 to 4 BHK options in your budget'
+      }
+    }
 
     await ctx.think('decision',
-      `Re-engaging ${lead.name} after ${daysSinceVisit} days (${lead.last_visit_type} at ${lead.last_visit_property || property?.title || 'property'}).`,
-      { confidence: 0.95, metadata: { days_since_visit: daysSinceVisit, visit_type: lead.last_visit_type } }
+      personalized
+        ? `Re-engaging ${lead.name} after ${daysSinceVisit} days (${lead.last_visit_type} at ${lead.last_visit_property || property?.title || 'property'}).`
+        : `Generic warm re-engage for ${lead.name} (no stored history) — pitching: ${genericInventoryPitch}.`,
+      { confidence: 0.9, metadata: { mode: personalized ? 'personalized' : 'generic_warm', days_since_visit: daysSinceVisit } }
     )
 
     const result = await ctx.voice.triggerReengageCall({
       phone: lead.phone,
       name: lead.name,
-      visitType: lead.last_visit_type || 'site_visit',
-      lastVisitProperty: lead.last_visit_property || property?.title || 'humare paas',
+      warmGeneric: !personalized,
+      genericInventoryPitch,
+      visitType: lead.last_visit_type || 'enquiry',
+      lastVisitProperty: lead.last_visit_property || property?.title || '',
       lastVisitPropertyLocation: property?.location || '',
-      lastVisitDateHuman: formatVisitDateHuman(lead.last_visit_date),
+      lastVisitDateHuman: personalized ? formatVisitDateHuman(lead.last_visit_date) : '',
       daysSinceVisit,
       lastVisitSummary: lead.last_visit_summary || '',
       propertyType: lead.property_type || '',
@@ -186,6 +211,17 @@ async function fireReengage(ctx: AgentRunContext, lead: any): Promise<ReengageRe
       brokerName,
       brokerPhone,
       leadId: leadIdStr,
+      // Corpus playbook context: requirement spec + objection history + pitch specifics
+      // (only meaningful in personalized mode; harmless empties otherwise)
+      minCarpetSqft: lead.min_carpet_sqft || undefined,
+      facingPref: lead.facing_pref || (lead.vastu_required ? 'vastu-compliant' : undefined),
+      areaReason: lead.area_reason || undefined,
+      objectionHistory: lead.objections || undefined,
+      propertyCarpetSqft: property?.carpet_area_sqft || undefined,
+      propertyFloor: property?.floor || undefined,
+      propertyFacing: property?.facing || undefined,
+      propertyAskPrice: property?.ask_price ? `${Math.round(property.ask_price / 100_000)} lakhs` : undefined,
+      sellerUrgency: property?.seller_urgency || undefined,
     })
 
     if (result.success) {

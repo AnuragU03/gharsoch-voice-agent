@@ -13,6 +13,21 @@ export type ConfigKey =
   | 'reasoning_summaries_enabled'
   | 'dnc_enforcement'
   | 'broker_availability'
+  | 'generic_inventory'
+
+/**
+ * The generic "new inventory" the warm-lead agent mentions on calls. There is NO
+ * per-lead history for the broker's 5000 warm leads, so the agent pitches this
+ * broad, broker-set range instead of a specific property — the deliberately
+ * generic warm-call USP. Broker edits it in Settings.
+ */
+export type GenericInventory = {
+  bhk_min: number
+  bhk_max: number
+  price_min_cr: number
+  price_max_cr: number
+  sample_localities: string[]
+}
 
 export type IntegrationStatus = {
   name: string
@@ -30,6 +45,7 @@ export type SystemConfig = {
   trai_window_end: string   // "21:00"
   data_retention_days: number
   broker_availability: string[]
+  generic_inventory: GenericInventory
   integrations: IntegrationStatus[]
   updated_at: string | null
 }
@@ -83,8 +99,27 @@ const DEFAULTS: SystemConfig = {
   trai_window_end: '21:00',
   data_retention_days: 90,
   broker_availability: ['09:00', '10:00', '11:00', '12:00', '14:00', '15:00', '16:00', '17:00'],
+  generic_inventory: {
+    bhk_min: 2,
+    bhk_max: 4,
+    price_min_cr: 2,
+    price_max_cr: 5,
+    sample_localities: ['Andheri', 'Powai', 'Chembur', 'Thane', 'Vashi'],
+  },
   integrations: [],
   updated_at: null,
+}
+
+/**
+ * One-line spoken pitch the warm-lead agent uses, e.g.
+ * "2 to 4 BHK options, ₹2 to 5 crore, around Andheri, Powai, Chembur".
+ * Pure formatter — safe to call server-side or in the voice worker.
+ */
+export function formatGenericInventoryPitch(inv: GenericInventory): string {
+  const bhk = inv.bhk_min === inv.bhk_max ? `${inv.bhk_min} BHK` : `${inv.bhk_min} to ${inv.bhk_max} BHK`
+  const price = `₹${inv.price_min_cr} to ${inv.price_max_cr} crore`
+  const areas = inv.sample_localities.length ? ` around ${inv.sample_localities.slice(0, 5).join(', ')}` : ''
+  return `${bhk} options, ${price}${areas}`
 }
 
 export async function getSystemConfig(): Promise<SystemConfig> {

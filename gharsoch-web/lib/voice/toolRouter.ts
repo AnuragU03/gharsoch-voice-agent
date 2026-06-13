@@ -1,6 +1,8 @@
 import clientPromise from '@/lib/mongodb'
 import { ObjectId } from 'mongodb'
 import { appointmentService } from '@/lib/services/appointmentService'
+import { AppointmentConflictError } from '@/lib/services/appointmentPolicyService'
+import { updateCalendarEvent, deleteCalendarEvent } from '@/lib/services/googleCalendarService'
 import { whatsappService } from '@/lib/services/whatsappService'
 import { availabilityService } from '@/lib/services/availabilityService'
 import { paymentService } from '@/lib/services/paymentService'
@@ -393,6 +395,213 @@ async function flagEscalation(payload: VoiceToolPayload) {
   return 'Escalation flagged successfully.'
 }
 
+/** Find the appointment a live call is talking about: explicit id → call link → lead's next upcoming. */
+async function findActiveAppointment(db: any, payload: VoiceToolPayload, lead_id: string | null, call: any) {
+  const explicit = payload.args.appointment_id || payload.metadata.appointment_id || call?.appointment_id
+  if (explicit && ObjectId.isValid(String(explicit))) {
+    const byId = await db.collection('appointments').findOne({ _id: new ObjectId(String(explicit)) })
+    if (byId) return byId
+  }
+  if (!lead_id) return null
+  return db.collection('appointments').findOne(
+    {
+      lead_id: String(lead_id),
+      is_deleted: { $ne: true },
+      status: { $in: ['scheduled', 'confirmed', 'rescheduled'] },
+      scheduled_at: { $gte: new Date(Date.now() - 60 * 60 * 1000) },
+    },
+    { sort: { scheduled_at: 1 } }
+  )
+}
+
+/** Restored Vapi-era tool: live property search against real inventory. */
+async function searchProperties(payload: VoiceToolPayload) {
+  const db = await getDb()
+  const { lead } = await resolveVoiceCallContext(payload.voiceCallId, payload.metadata)
+
+  const location = payload.args.location || payload.args.location_pref || lead?.location_pref || ''
+  const propertyType = payload.args.property_type || payload.args.bhk || ''
+  const maxPriceLakhs = Number(payload.args.max_budget_lakhs || payload.args.budget_lakhs || 0)
+
+  const filter: Record<string, any> = { is_deleted: { $ne: true }, status: 'available' }
+  if (location) {
+    const loc = String(location).split(',')[0].trim()
+    filter.$or = [
+      { location: { $regex: loc, $options: 'i' } },
+      { city: { $regex: loc, $options: 'i' } },
+    ]
+  }
+  if (propertyType) filter.type = { $regex: String(propertyType).replace(/\s+/g, '\\s*'), $options: 'i' }
+  if (maxPriceLakhs > 0) filter.price = { $lte: maxPriceLakhs * 100_000 }
+
+  let results = await db.collection('properties').find(filter).limit(3).toArray()
+  if (!results.length && filter.$or) {
+    // Relax location if nothing matched — better to offer something nearby than nothing.
+    delete filter.$or
+    results = await db.collection('properties').find(filter).limit(3).toArray()
+  }
+  if (!results.length) {
+    return { found: 0, message: 'No matching properties right now. Offer to note their requirement and have the broker follow up.' }
+  }
+
+  const lines = results.map((p: any) => {
+    const priceLakhs = p.price ? `${Math.round(p.price / 100_000)} lakhs` : 'price on request'
+    return `${p.title} by ${p.builder || p.builder_name || 'reputed builder'} — ${p.type || ''} in ${p.location || p.city || ''}, around ${priceLakhs}`
+  })
+  return { found: results.length, properties: lines, message: `Found ${results.length} matching option(s): ${lines.join(' | ')}` }
+}
+
+/** Restored: reschedule the lead's upcoming appointment (policy-checked, calendar + WhatsApp synced). */
+async function rescheduleAppointment(payload: VoiceToolPayload) {
+  const db = await getDb()
+  const { lead_id, lead } = await resolveVoiceCallContext(payload.voiceCallId, payload.metadata)
+  if (!lead_id || !lead) throw new Error('Could not resolve lead context to reschedule.')
+
+  const appointment = await findActiveAppointment(db, payload, lead_id, null)
+  if (!appointment) throw new Error('No upcoming appointment found for this customer to reschedule.')
+
+  const newTime = parseDateTime(payload.args)
+  if (!newTime) throw new Error('Could not parse the new appointment time. Send preferred_date plus preferred_time or scheduled_at.')
+
+  try {
+    await appointmentService.update(String(appointment._id), {
+      scheduled_at: newTime,
+      status: 'rescheduled',
+    } as any)
+  } catch (err) {
+    if (err instanceof AppointmentConflictError) {
+      const alternatives = err.alternatives
+        .map((iso) => new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', hour: 'numeric', minute: '2-digit', hour12: true }))
+        .join(', ')
+      return { status: 'slot_unavailable', message: `That slot is already booked. Available alternatives: ${alternatives || 'ask for another day'}.`, alternatives: err.alternatives }
+    }
+    throw err
+  }
+
+  // Calendar sync (non-fatal)
+  if (appointment.broker_id && appointment.calendar_event_id) {
+    await updateCalendarEvent(appointment.broker_id, appointment.calendar_event_id, {
+      scheduled_at: newTime,
+      duration_minutes: appointment.duration_minutes || 60,
+    } as any).catch((e) => console.error('[voice reschedule] calendar update failed:', e))
+  }
+
+  // WhatsApp reschedule notice (idempotent per new time)
+  if (lead.phone) {
+    const updated = { ...appointment, scheduled_at: newTime, _id: String(appointment._id) }
+    const lang = normalizeLanguage(lead.preferred_language)
+    await whatsappService.sendWhatsapp({
+      lead_id,
+      broker_id: String(appointment.broker_id || ''),
+      appointment_id: String(appointment._id),
+      message_type: 'reschedule',
+      message_text: whatsappService.renderReschedule(lead as any, appointment as any, updated as any, lang),
+      language: lang,
+      to_phone: lead.phone,
+      idempotency_key: `appointment_reschedule:${appointment._id}:${newTime.toISOString()}`,
+    }).catch((e) => console.error('[voice reschedule] whatsapp failed:', e))
+  }
+
+  const human = newTime.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true })
+  return { status: 'rescheduled', appointment_id: String(appointment._id), new_time: newTime.toISOString(), message: `Appointment moved to ${human}.` }
+}
+
+/** Restored: cancel the lead's upcoming appointment (calendar removed, WhatsApp ack). */
+async function cancelAppointment(payload: VoiceToolPayload) {
+  const db = await getDb()
+  const { lead_id, lead } = await resolveVoiceCallContext(payload.voiceCallId, payload.metadata)
+  if (!lead_id || !lead) throw new Error('Could not resolve lead context to cancel appointment.')
+
+  const appointment = await findActiveAppointment(db, payload, lead_id, null)
+  if (!appointment) throw new Error('No upcoming appointment found for this customer to cancel.')
+
+  await db.collection('appointments').updateOne(
+    { _id: appointment._id },
+    { $set: { status: 'cancelled', cancellation_reason: payload.args.reason || payload.args.notes || 'Cancelled during voice call', updated_at: new Date() } }
+  )
+
+  if (appointment.broker_id && appointment.calendar_event_id) {
+    const del = await deleteCalendarEvent(appointment.broker_id, appointment.calendar_event_id).catch(() => ({ ok: false }))
+    if ((del as any).ok) {
+      await db.collection('appointments').updateOne({ _id: appointment._id }, { $unset: { calendar_event_id: '', calendar_event_url: '' } })
+    }
+  }
+
+  if (lead.phone) {
+    const lang = normalizeLanguage(lead.preferred_language)
+    await whatsappService.sendWhatsapp({
+      lead_id,
+      broker_id: String(appointment.broker_id || ''),
+      appointment_id: String(appointment._id),
+      message_type: 'appointment_cancelled',
+      message_text: whatsappService.renderCancellation(lead as any, { ...appointment, _id: String(appointment._id) } as any, lang),
+      language: lang,
+      to_phone: lead.phone,
+      idempotency_key: `appointment_cancelled:${appointment._id}`,
+    }).catch((e) => console.error('[voice cancel] whatsapp failed:', e))
+  }
+
+  return { status: 'cancelled', appointment_id: String(appointment._id), message: 'Appointment cancelled. The slot has been freed.' }
+}
+
+/** Restored: confirm attendance on the upcoming appointment (reminder-call flow). */
+async function confirmAppointment(payload: VoiceToolPayload) {
+  const db = await getDb()
+  const { lead_id } = await resolveVoiceCallContext(payload.voiceCallId, payload.metadata)
+  if (!lead_id) throw new Error('Could not resolve lead context to confirm appointment.')
+
+  const appointment = await findActiveAppointment(db, payload, lead_id, null)
+  if (!appointment) throw new Error('No upcoming appointment found for this customer to confirm.')
+
+  await db.collection('appointments').updateOne(
+    { _id: appointment._id },
+    { $set: { status: 'confirmed', confirmed_at: new Date(), updated_at: new Date() } }
+  )
+
+  const human = new Date(appointment.scheduled_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true })
+  return { status: 'confirmed', appointment_id: String(appointment._id), message: `Attendance confirmed for ${human}.` }
+}
+
+/**
+ * Restored (master prompt §11 / feature list): deterministic EMI + affordability.
+ * ALL math happens here — never trust the LLM with numbers (institutional lesson, Phase 6).
+ */
+async function calculateAffordability(payload: VoiceToolPayload) {
+  const priceLakhs = Number(payload.args.property_price_lakhs || payload.args.price_lakhs || 0)
+  const downPaymentLakhs = Number(payload.args.down_payment_lakhs || 0)
+  const monthlyIncome = Number(payload.args.monthly_income || 0)
+  const existingEmi = Number(payload.args.existing_emi || 0)
+  const annualRate = Number(payload.args.annual_interest_rate || 8.5)
+  const tenureYears = Number(payload.args.tenure_years || 20)
+
+  if (!priceLakhs || priceLakhs <= 0) throw new Error('property_price_lakhs is required (e.g. 75 for 75 lakhs).')
+
+  const principal = Math.max(0, priceLakhs - downPaymentLakhs) * 100_000
+  const r = annualRate / 12 / 100
+  const n = tenureYears * 12
+  const emi = r > 0 ? Math.round((principal * r * Math.pow(1 + r, n)) / (Math.pow(1 + r, n) - 1)) : Math.round(principal / n)
+
+  let signal = 'unknown'
+  let advice = ''
+  if (monthlyIncome > 0) {
+    const ratio = (emi + existingEmi) / monthlyIncome
+    // Go <= 40%, Reconsider 40-60%, No-Go > 60% (Financial Advisory agent spec)
+    if (ratio <= 0.4) { signal = 'comfortable'; advice = 'EMI fits comfortably within 40% of income.' }
+    else if (ratio <= 0.6) { signal = 'stretch'; advice = 'EMI is 40-60% of income — possible but tight; suggest higher down payment or longer tenure.' }
+    else { signal = 'over_budget'; advice = 'EMI exceeds 60% of income — recommend a lower budget or bigger down payment.' }
+  }
+
+  const emiStr = `${Math.round(emi / 1000)} thousand`
+  return {
+    emi_monthly: emi,
+    loan_amount: principal,
+    tenure_years: tenureYears,
+    interest_rate: annualRate,
+    affordability: signal,
+    message: `Approximate EMI: ${emiStr} rupees per month for ${tenureYears} years at ${annualRate} percent. ${advice}`,
+  }
+}
+
 export async function dispatchVoiceTool(payload: VoiceToolPayload) {
   const toolName = payload.toolName.replace(/-/g, '_')
   let result: any
@@ -410,6 +619,21 @@ export async function dispatchVoiceTool(payload: VoiceToolPayload) {
     case 'book_appointment':
     case 'schedule_appointment':
       result = await bookAppointment(payload)
+      break
+    case 'search_properties':
+      result = await searchProperties(payload)
+      break
+    case 'reschedule_appointment':
+      result = await rescheduleAppointment(payload)
+      break
+    case 'cancel_appointment':
+      result = await cancelAppointment(payload)
+      break
+    case 'confirm_appointment':
+      result = await confirmAppointment(payload)
+      break
+    case 'calculate_affordability':
+      result = await calculateAffordability(payload)
       break
     case 'request_callback':
     case 'schedule_callback':

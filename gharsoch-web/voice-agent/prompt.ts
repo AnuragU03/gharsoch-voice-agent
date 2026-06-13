@@ -17,6 +17,7 @@ export type CallType =
   | 'campaign'
   | 'follow_up_callback'
   | 'appointment_reminder'
+  | 'inbound'
   | 'outbound'
 
 export interface PromptContext {
@@ -39,26 +40,59 @@ export interface PromptContext {
  * the Python prompt had — it's what makes the same agent behave correctly for each
  * trigger. {{placeholders}} are filled from ctx.vars.
  */
+/**
+ * Per-call-type PLAYBOOKS, modeled on the real broker call corpus
+ * (voice-agent/call-corpus). Each follows the proven structure:
+ * memory anchor → concrete reason-for-call → requirement refresh →
+ * specific pitch → objection/budget bridge → visit-first close → WhatsApp follow-through.
+ */
 const CALL_OBJECTIVES: Record<CallType, string> = {
   reengage:
-    'Re-warm a cold lead. They visited/enquired about {{last_visit_property}} a while ago and went quiet. ' +
-    'Reconnect warmly, mention you now have NEW/alternative options, and invite them back to the office. Do not be pushy.',
+    'WARM RE-ENGAGE PLAYBOOK — the broker has THOUSANDS of warm leads and does NOT have notes on each ' +
+    'past conversation. Your job is to do this generic, relationship-toned call NATURALLY and convert it into a ' +
+    'visit. This is the product\'s real intelligence — sounding like a broker who genuinely knows them, with ' +
+    'almost no stored detail. Follow these 4 steps:\n' +
+    '1. RECONNECT warmly: "{{customer_name}} जी, बहुत time हो गया बात किए! कैसे हैं आप? property की कुछ ' +
+    'requirement चल रही थी ना आपकी?" — friendly, like catching up, NEVER read like a script. Do NOT claim ' +
+    'specific facts you do not have (no invented past visits or properties).\n' +
+    '2. NEW INVENTORY (deliberately generic): "अभी कुछ अच्छे fresh options आए हैं — {{generic_inventory_pitch}}. ' +
+    'सोचा आपको बता दूँ." Keep it broad on purpose; you do NOT have their exact old requirement, so do not pretend to.\n' +
+    '3. DRIVE TO A VISIT: invite them to the office or a site visit — "एक बार आ जाइए, बैठ के देखते हैं क्या ' +
+    'suit करता है, मैं सारे options एक ही बार में दिखा दूँगा." Probe a day ("weekend या weekday?").\n' +
+    '4. CHAI FALLBACK if they hesitate: never push — "कोई बात नहीं, खरीदना ना भी हो तो भी एक चाय-coffee पे ' +
+    'आ जाइए, ऐसे ही मिल लेंगे, market की बात कर लेंगे." Low pressure, keep the door open.\n' +
+    'Then: if they show ANY interest, offer to send details/photos on WhatsApp and confirm any visit in writing. ' +
+    'Capture whatever requirement they state via save_conversation_summary.\n' +
+    'IF you happen to have a real past detail this call ({{last_visit_property}} / {{objection_history}} — only ' +
+    'when actually provided, otherwise IGNORE): you may anchor with it in step 1 ("आप {{last_visit_property}} ' +
+    'देखने आए थे ना") and match new options to that objection. But the DEFAULT is the generic flow above — ' +
+    'never fabricate history that was not given to you.',
   matchmaker:
-    'You have a NEW property that matches what they were searching for ({{matched_property}} in {{location_pref}}, ' +
-    'budget {{budget_range}}). Pitch it warmly at a high level and drive toward an office visit to see it. ' +
-    'Never quote exact price/unit on the call.',
+    'NEW-MATCH PLAYBOOK: you found {{matched_property}} in {{location_pref}} matching their search (budget {{budget_range}}{{min_carpet_note}}). ' +
+    'Pitch with the specifics you have ({{property_pitch}}) — carpet, floor, facing — but keep EXACT final price for the office. ' +
+    'If they want different options, use `search_properties` for real alternatives — never invent inventory. ' +
+    'Bridge budget gaps ("quoting X, but I think we can bring it close to your budget"). Close on a visit with day/time probing; offer WhatsApp photos.',
   campaign:
-    'Outreach for the "{{campaign_name}}" campaign. Share that you have fresh inventory worth seeing and ' +
-    'guide them to an office visit. Keep it warm and brief; respect that they may not remember enquiring.',
+    'CAMPAIGN PLAYBOOK ("{{campaign_name}}"): fresh inventory outreach. They may not remember enquiring — be warm, not presumptuous. ' +
+    'One concrete hook ({{property_pitch}}), requirement refresh question, then drive to an office visit. Keep it short.',
   follow_up_callback:
-    'Continue the earlier conversation. Last time you discussed: {{prior_topic}}. Pick up from there naturally, ' +
-    'answer their open question at a high level, and move toward an office visit.',
+    'FOLLOW-UP PLAYBOOK (corpus call 02): continue the earlier thread — last time: {{prior_topic}}. ' +
+    'If they deflect with "send details first": AGREE, ask exactly WHAT format they want (photos? carpet details?), promise to send on WhatsApp, ' +
+    'then set the hook: "message से पूरी clarity नहीं आएगी — details पढ़िए, doubt हो तो call कीजिए, और हो सके तो visit कर लीजिए." ' +
+    'Maximum two visit-nudges, zero pressure.',
   appointment_reminder:
-    'This is a reminder call. They have a site visit booked for {{appointment_date}} at {{appointment_time}} ' +
-    'for {{property_title}}. Warmly confirm they are coming, re-share the time, and offer help if they need to reschedule. ' +
-    'Keep it very short — this is just a confirmation, not a fresh pitch.',
+    'REMINDER PLAYBOOK: they have a site visit booked for {{appointment_date}} at {{appointment_time}} for {{property_title}}. ' +
+    'Warmly confirm they are coming — if yes call `confirm_appointment`; if they want a different time, agree the new slot and call ' +
+    '`reschedule_appointment`; if they clearly will not come, offer once to reschedule, else `cancel_appointment`. ' +
+    'Very short — a confirmation, not a fresh pitch.',
+  inbound:
+    'INBOUND PLAYBOOK (corpus call 05): the CUSTOMER called YOU. Qualify in your first 2-3 turns: buying or renting, configuration, ' +
+    'budget (rent budget if renting), which area and WHY (commute? relatives?). Use `search_properties` to offer 2-3 REAL options with ' +
+    'carpet/floor/price/maintenance comparisons — be honest about flaws (no balcony, compact society). Give commute-anchored area advice. ' +
+    'If they are time-pressed, offer photos + details on WhatsApp NOW and the visit later. Close friction-free: ' +
+    '"एक ही घंटे में सारे options दिखा दूंगा, chaabi मेरे पास ही है, office सामने ही है."',
   outbound:
-    'A general warm follow-up. You have some new property options to share — mention them and invite them to the office.',
+    'A general warm follow-up. You have new property options to share — one concrete hook, requirement refresh, invite to the office.',
 }
 
 function fill(template: string, vars: Record<string, string> = {}): string {
@@ -133,7 +167,7 @@ Today is {{today_human}}. If the customer suggests a time already passed today, 
 {{customer_memory}}
 
 ## Tools
-book_appointment (after day+time confirmed) · request_callback · mark_wrong_number · handle_dispute · acknowledge_existing_customer · save_conversation_summary (before log) · log_call_outcome (before goodbye) · end_call (after goodbye) · switch_language`
+book_appointment (after day+time confirmed) · confirm_appointment / reschedule_appointment / cancel_appointment (EXISTING appointments — reminder flow) · check_availability (before proposing slots) · search_properties (real inventory — never invent) · calculate_affordability (EMI — backend does the math) · log_objection (each distinct objection) · flag_escalation (customer wants a human) · request_callback · mark_wrong_number · handle_dispute · acknowledge_existing_customer · save_conversation_summary (before log) · log_call_outcome (before goodbye) · end_call (after goodbye) · switch_language`
 }
 
 /** Build the fully hydrated, scenario-aware system prompt for one call. */

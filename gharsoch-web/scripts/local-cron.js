@@ -34,6 +34,18 @@ const CRON_JOBS = [
     intervalMs: 24 * 60 * 60 * 1000,  // every 24 hours
     description: 'Re-engage cold leads',
   },
+  {
+    name: 'campaign-sweep',
+    route: '/api/cron/campaign-sweep',
+    intervalMs: 30 * 60 * 1000,  // every 30 minutes
+    description: 'Re-queue deferred campaigns',
+  },
+  {
+    name: 'archive',
+    route: '/api/cron/archive',
+    intervalMs: 24 * 60 * 60 * 1000,  // daily
+    description: 'Archive calls older than 30 days to blob storage',
+  },
 ]
 
 // Load env

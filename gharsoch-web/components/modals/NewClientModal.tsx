@@ -19,6 +19,11 @@ interface ClientFormState {
   budget_range: string
   location_pref: string
   notes: string
+  // Requirement-spec fields (call corpus): what the voice agent qualifies against
+  purpose: string
+  min_carpet_sqft: string
+  facing_pref: string
+  area_reason: string
   // G7: engagement fields
   last_visit_type: string
   last_visit_property_id: string
@@ -44,6 +49,10 @@ function buildInitialState(initialData?: Partial<Client | SerializedClient> | nu
     budget_range: String(initialData?.budget_range || ''),
     location_pref: String(initialData?.location_pref || ''),
     notes: String(initialData?.notes || ''),
+    purpose: String((initialData as any)?.purpose || 'buy'),
+    min_carpet_sqft: (initialData as any)?.min_carpet_sqft != null ? String((initialData as any).min_carpet_sqft) : '',
+    facing_pref: String((initialData as any)?.facing_pref || ''),
+    area_reason: String((initialData as any)?.area_reason || ''),
     last_visit_type: String((initialData as any)?.last_visit_type || ''),
     last_visit_property_id: String((initialData as any)?.last_visit_property_id || ''),
     last_visit_date: '',
@@ -209,6 +218,61 @@ export function NewClientModal({ open, onClose, initialData, entityId }: Props) 
               onChange={(event) => setForm((current) => ({ ...current, location_pref: event.target.value }))}
               className="flex h-10 w-full rounded-md border border-hairline bg-surface-2 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent-soft"
             />
+          </div>
+
+          {/* Requirement spec — drives the voice agent's qualification + pitch matching */}
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <label htmlFor="purpose" className="text-sm font-medium">Purpose</label>
+              <select
+                id="purpose"
+                name="purpose"
+                value={form.purpose}
+                onChange={(event) => setForm((current) => ({ ...current, purpose: event.target.value }))}
+                className="flex h-10 w-full rounded-md border border-hairline bg-surface-2 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent-soft"
+              >
+                <option value="buy">Buy</option>
+                <option value="rent">Rent</option>
+              </select>
+            </div>
+            <div className="space-y-2">
+              <label htmlFor="min_carpet_sqft" className="text-sm font-medium">Min Carpet (sq ft)</label>
+              <input
+                id="min_carpet_sqft"
+                name="min_carpet_sqft"
+                type="number"
+                min="0"
+                placeholder="e.g. 650"
+                value={form.min_carpet_sqft}
+                onChange={(event) => setForm((current) => ({ ...current, min_carpet_sqft: event.target.value }))}
+                className="flex h-10 w-full rounded-md border border-hairline bg-surface-2 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent-soft"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <label htmlFor="facing_pref" className="text-sm font-medium">Facing Preference</label>
+              <input
+                id="facing_pref"
+                name="facing_pref"
+                placeholder="e.g. east, garden-facing"
+                value={form.facing_pref}
+                onChange={(event) => setForm((current) => ({ ...current, facing_pref: event.target.value }))}
+                className="flex h-10 w-full rounded-md border border-hairline bg-surface-2 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent-soft"
+              />
+            </div>
+            <div className="space-y-2">
+              <label htmlFor="area_reason" className="text-sm font-medium">Why This Area?</label>
+              <input
+                id="area_reason"
+                name="area_reason"
+                placeholder="e.g. office in Powai, kids' school"
+                value={form.area_reason}
+                onChange={(event) => setForm((current) => ({ ...current, area_reason: event.target.value }))}
+                className="flex h-10 w-full rounded-md border border-hairline bg-surface-2 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent-soft"
+              />
+            </div>
           </div>
 
           <div className="space-y-2">

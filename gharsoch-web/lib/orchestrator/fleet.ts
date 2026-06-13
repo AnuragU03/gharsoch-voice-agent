@@ -19,6 +19,7 @@ import { runClientLeadConverter } from '@/lib/agents/clientLeadConverter'
 import { runAppointmentGuardian } from '@/lib/agents/appointmentGuardian'
 import { runFollowUpAgent } from '@/lib/agents/followUpAgent'
 import { checkAndFireReengage } from '@/lib/services/reengagerService'
+import { reconcilePostCall } from './postCall'
 
 /** Business events the orchestrator can route to agents. */
 export type FleetEventType =
@@ -137,6 +138,19 @@ export const FLEET: Record<string, FleetAgentDef> = {
     run: (input) => {
       if (!input.propertyId) throw new Error('price_drop requires propertyId')
       return runPriceDropNegotiator({ property_id: input.propertyId, ...(input.payload || {}) })
+    },
+  },
+
+  post_call_reconciler: {
+    id: 'post_call_reconciler',
+    name: 'The Post-Call Reconciler',
+    description:
+      'After every call: applies the lead state machine (total_calls, status, cooldowns, DNC net) and writes cross-agent memory.',
+    priority: 95, // reconciliation must beat any agent racing to re-dial the same lead
+    triggers: ['call.completed'],
+    run: (input) => {
+      if (!input.callId) throw new Error('post_call_reconciler requires callId')
+      return reconcilePostCall(input.callId)
     },
   },
 

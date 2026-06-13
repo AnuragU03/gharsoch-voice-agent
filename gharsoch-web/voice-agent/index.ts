@@ -35,6 +35,8 @@ import {
   DEFAULT_LANGUAGE,
   GREETING_TEXTS,
   INACTIVITY_WATCHDOG_INTERVAL_SECONDS,
+  INBOUND_GREETING_KNOWN_TEXTS,
+  INBOUND_GREETING_TEXTS,
   MANAGED_ROOM_PREFIXES,
   MAX_CALL_DURATION_SECONDS,
   SILENCE_PROMPTS,
@@ -42,6 +44,7 @@ import {
   WRAPUP_PROMPTS,
 } from './constants'
 import { appendTranscript, finalizeCall, getCustomerMemory, markCallActive } from './callLog'
+import { INBOUND_ROOM_PREFIX, prepareInboundCall } from './inbound'
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
@@ -52,6 +55,7 @@ process.on('unhandledRejection', (reason) => {
 
 function resolveCallType(metadata: Record<string, any>): CallType {
   const raw = String(metadata.call_purpose || metadata.call_type || 'outbound').toLowerCase()
+  if (raw.includes('inbound')) return 'inbound'
   if (raw.includes('reengage') || raw.includes('re_engage') || raw.includes('re-engage')) return 'reengage'
   if (raw.includes('reminder')) return 'appointment_reminder'
   if (raw.includes('callback') || raw.includes('follow')) return 'follow_up_callback'
@@ -68,6 +72,23 @@ function stringVars(metadata: Record<string, any>): Record<string, string> {
   // Aliases the prompt objectives reference
   out.matched_property = out.matched_property || out.property_title || out.last_visit_property || 'a matching property'
   out.prior_topic = out.prior_topic || 'your property requirements'
+
+  // ── Corpus-playbook composites (degrade gracefully when data is missing) ──
+  out.min_carpet_note = out.min_carpet_sqft ? `, carpet above ${out.min_carpet_sqft} sq ft` : ''
+  out.objection_history = out.objection_history || 'none recorded — listen for new ones'
+  out.seller_urgency = out.seller_urgency || ''
+  out.property_facing = out.property_facing || out.facing_pref || ''
+  out.ask_price = out.property_ask_price || ''
+
+  // One-line pitch like the real broker's: "title — 690 sq ft carpet, 27th floor, NE-facing, ask 195 lakhs"
+  const pitchParts: string[] = []
+  if (out.property_carpet_sqft) pitchParts.push(`${out.property_carpet_sqft} sq ft carpet`)
+  if (out.property_floor) pitchParts.push(`${out.property_floor}th floor`)
+  if (out.property_facing) pitchParts.push(`${out.property_facing}-facing`)
+  if (out.property_ask_price) pitchParts.push(`asking ${out.property_ask_price}`)
+  out.property_pitch = pitchParts.length
+    ? `${out.matched_property} — ${pitchParts.join(', ')}`
+    : `${out.matched_property} (use search_properties for specifics)`
   return out
 }
 
@@ -86,13 +107,27 @@ export default defineAgent({
       return
     }
 
-    const metadata: Record<string, any> = (() => {
+    let metadata: Record<string, any> = (() => {
       try {
         return JSON.parse(ctx.room.metadata || '{}')
       } catch {
         return {}
       }
     })()
+
+    // ── Inbound: the dispatch rule created this room, so the brief is built here
+    // (caller lookup → call doc → synthesized metadata) instead of by voiceRuntime.
+    const isInbound = roomName.startsWith(INBOUND_ROOM_PREFIX)
+    let inboundKnownLead = false
+    if (isInbound) {
+      const inbound = await prepareInboundCall(ctx, roomName)
+      if (!inbound) {
+        ctx.shutdown('inbound caller never joined')
+        return
+      }
+      metadata = { ...inbound.metadata, ...metadata }
+      inboundKnownLead = inbound.knownLead
+    }
 
     const customerName = metadata.customer_name || 'Customer'
     const customerPhone = metadata.customer_phone || ''
@@ -103,7 +138,23 @@ export default defineAgent({
     console.log(`[voice-agent] joining ${roomName} | ${customerName} (${customerPhone}) | type=${callType} lang=${preferredLanguage}`)
 
     // ── Prompt: scenario objective + real customer memory from call history ──
-    const customerMemory = await getCustomerMemory(customerPhone)
+    // Two memory layers: recent call summaries (by phone) + cross-agent notes
+    // (agent_conversations) so call N sounds like a continuation of call N-1
+    // even when a different agent owned the previous dial.
+    let customerMemory = await getCustomerMemory(customerPhone)
+    if (metadata.lead_id) {
+      try {
+        const { getLeadConversationContext } = await import('@/lib/orchestrator/memory')
+        const teamNotes = await getLeadConversationContext(String(metadata.lead_id))
+        if (teamNotes) {
+          customerMemory = customerMemory
+            ? `${customerMemory}\nTeam notes:\n${teamNotes}`
+            : `Team notes:\n${teamNotes}`
+        }
+      } catch (err) {
+        console.warn('[voice-agent] team-notes fetch failed:', (err as Error).message)
+      }
+    }
     const brokerName = metadata.broker_name || process.env.VOICE_BROKER_NAME || 'GharSoch Advisor'
     const agencyName = metadata.agency_name || process.env.WHATSAPP_BRAND_NAME || 'GharSoch'
     const systemPrompt = buildSystemPrompt({
@@ -141,11 +192,23 @@ export default defineAgent({
 
     // ── Teardown (idempotent) ─────────────────────────────────────────────
     let disconnecting = false
+    let sessionRef: voice.AgentSession | null = null
     const hangup = (delaySeconds: number) => {
       if (disconnecting) return
       disconnecting = true
       void (async () => {
         await sleep(delaySeconds * 1000)
+        // Let the goodbye finish playing before tearing the room down (bounded),
+        // so the customer hears the full closing line instead of a mid-word cut.
+        try {
+          const speech: any = (sessionRef as any)?.currentSpeech
+          if (speech?.waitForPlayout) {
+            await Promise.race([speech.waitForPlayout(), sleep(10_000)])
+            await sleep(300)
+          }
+        } catch {
+          // playout wait is best-effort
+        }
         try {
           await ctx.deleteRoom()
           console.log(`[voice-agent] room deleted: ${roomName}`)
@@ -186,6 +249,7 @@ export default defineAgent({
       },
     })
 
+    sessionRef = session
     await session.start({ agent, room: ctx.room })
 
     // WebRTC test transport: the "customer" is a human clicking a browser link,
@@ -215,7 +279,12 @@ export default defineAgent({
     // Agent speaks first — DETERMINISTIC greeting via say() (no LLM, no tools on
     // turn 1). The model only engages once the customer actually replies, which
     // stops weak models from logging an outcome / hanging up before the call begins.
-    const greeting = (GREETING_TEXTS[preferredLanguage] || GREETING_TEXTS[DEFAULT_LANGUAGE]!)
+    // Inbound flips the shape: we are ANSWERING their call, so identify the agency
+    // first and ask how to help (by-name variant when the caller is a known lead).
+    const greetingTable = isInbound
+      ? (inboundKnownLead ? INBOUND_GREETING_KNOWN_TEXTS : INBOUND_GREETING_TEXTS)
+      : GREETING_TEXTS
+    const greeting = (greetingTable[preferredLanguage] || greetingTable[DEFAULT_LANGUAGE]!)
       .replace('{customer_name}', customerName)
       .replace('{broker_name}', brokerName)
       .replace('{agency_name}', agencyName)
@@ -346,6 +415,16 @@ export default defineAgent({
       if (silenceTimer) clearTimeout(silenceTimer)
       const durationSeconds = (Date.now() - callStart) / 1000
       await finalizeCall(roomName, durationSeconds)
+      // Post-Call Reconciler: lead state machine + cross-agent memory. Awaited
+      // INLINE (not via dispatchEvent's background fire) because the job process
+      // exits right after shutdown — a backgrounded write would be killed mid-flight.
+      try {
+        const { reconcilePostCall } = await import('@/lib/orchestrator/postCall')
+        const result = await reconcilePostCall(roomName)
+        console.log('[voice-agent] post-call reconcile:', JSON.stringify(result))
+      } catch (err) {
+        console.error('[voice-agent] post-call reconcile failed:', (err as Error).message)
+      }
       console.log(`[voice-agent] call ended for ${customerPhone} — ${durationSeconds.toFixed(1)}s`)
     })
 
@@ -353,4 +432,15 @@ export default defineAgent({
   },
 })
 
-cli.runApp(new WorkerOptions({ agent: fileURLToPath(import.meta.url) }))
+cli.runApp(
+  new WorkerOptions({
+    agent: fileURLToPath(import.meta.url),
+    // This machine cold-starts a job runner slowly (tsx transpiles the full
+    // GharSoch module graph + Silero VAD load). The SDK's 10s default kept
+    // declaring the runner dead, then killing the late-spawned replacement
+    // mid-call ("job process orphaned"). Give init real headroom and keep one
+    // pre-warmed process so jobs never cold-start.
+    initializeProcessTimeout: 120_000,
+    numIdleProcesses: 1,
+  })
+)

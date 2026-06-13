@@ -4,416 +4,146 @@ type SeedProperty = Omit<Property, '_id'>
 
 const now = new Date()
 
-export const SEED_PROPERTIES: SeedProperty[] = [
-  // ─── AHMEDABAD ───────────────────────────────────────────────────────────────
-  { 
-    city: 'Ahmedabad', 
-    builder: 'Adani Realty', 
-    title: 'Adani Shantigram Premium 4BHK Villa', 
-    type: 'Villa', 
-    location: 'Shantigram, SG Highway, Ahmedabad', 
-    price: 18500000, 
-    area_sqft: 3200, 
-    bedrooms: 4, 
-    status: 'available', 
-    images: [], 
-    amenities: ['Clubhouse','Swimming Pool','Gym','24x7 Security','Landscaped Gardens','Children Play Area','Jogging Track','Power Backup'], 
-    description: 'Luxurious 4BHK villa in Adani Shantigram integrated township on SG Highway. Gated community with world-class amenities, excellent connectivity to SG Highway and GIFT City. Perfect for families looking for premium living.', 
-    created_at: now, 
-    updated_at: now 
-  },
-  { 
-    city: 'Ahmedabad', 
-    builder: 'Godrej Properties', 
-    title: 'Godrej Garden City 3BHK', 
-    type: '3BHK', 
-    location: 'SG Highway, Ahmedabad', 
-    price: 9800000, 
-    area_sqft: 1850, 
-    bedrooms: 3, 
-    status: 'available', 
-    images: [], 
-    amenities: ['Clubhouse','Swimming Pool','Gym','Children Play Area','Power Backup','24x7 Security','Covered Parking'], 
-    description: 'Premium 3BHK apartment in Godrej Garden City with modern interiors and top-tier amenities. Close to schools, hospitals, and shopping malls.', 
-    created_at: now, 
-    updated_at: now 
-  },
-  { 
-    city: 'Ahmedabad', 
-    builder: 'Safal Group', 
-    title: 'Safal Solitaire Premium 3BHK', 
-    type: '3BHK', 
-    location: 'Prahlad Nagar, Ahmedabad', 
-    price: 8500000, 
-    area_sqft: 1680, 
-    bedrooms: 3, 
-    status: 'available', 
-    images: [], 
-    amenities: ['Clubhouse','Gym','Swimming Pool','Covered Parking','Power Backup','24x7 Security'], 
-    description: 'Spacious 3BHK in Safal Solitaire at Prahlad Nagar, Ahmedabad\'s premium corporate and residential corridor. Excellent connectivity to business hubs.', 
-    created_at: now, 
-    updated_at: now 
-  },
-  { 
-    city: 'Ahmedabad', 
-    builder: 'Goyal & Co.', 
-    title: 'Orchid Greens Elegant 3BHK', 
-    type: '3BHK', 
-    location: 'Bopal-Ambli Road, Ahmedabad', 
-    price: 7800000, 
-    area_sqft: 1600, 
-    bedrooms: 3, 
-    status: 'available', 
-    images: [], 
-    amenities: ['Clubhouse','Swimming Pool','Gym','Landscaped Garden','24x7 Security','Children Play Area'], 
-    description: 'Elegant 3BHK in Orchid Greens with lush green surroundings and premium amenities on Bopal-Ambli Road. Great for families.', 
-    created_at: now, 
-    updated_at: now 
-  },
-  { 
-    city: 'Ahmedabad', 
-    builder: 'Shivalik Group', 
-    title: 'Shivalik Sharda Premium 3BHK', 
-    type: '3BHK', 
-    location: 'Memnagar, Ahmedabad', 
-    price: 8200000, 
-    area_sqft: 1720, 
-    bedrooms: 3, 
-    status: 'available', 
-    images: [], 
-    amenities: ['Clubhouse','Gym','Swimming Pool','Power Backup','Intercom','24x7 Security','Covered Parking'], 
-    description: 'Premium 3BHK in Shivalik Sharda at Memnagar — a well-established locality with excellent social infrastructure including schools, hospitals, and markets.', 
-    created_at: now, 
-    updated_at: now 
-  },
+/**
+ * GharSoch demo inventory — Mumbai, Navi Mumbai & Thane ONLY.
+ *
+ * ~100 realistic synthetic listings generated deterministically (no randomness,
+ * so reseeds are stable) across real localities/builders. Replace with the
+ * broker's actual inventory when available — the shape matches the Property model
+ * including the call-corpus pitch fields the voice agent quotes on calls.
+ *
+ * Price bands reflect the Mumbai market: 1BHK ~70L–1.4Cr, 2BHK ~1.3–2.6Cr,
+ * 3BHK ~2.4–4.8Cr, 4BHK ~4.5–8Cr. The generic warm-call pitch (2–4 BHK, ₹2–5 Cr)
+ * is configured separately as a brokerage setting.
+ */
 
-  // ─── BANGALORE ───────────────────────────────────────────────────────────────
-  { 
-    city: 'Bangalore', 
-    builder: 'Prestige Group', 
-    title: 'Prestige Lakeside Habitat 3BHK', 
-    type: '3BHK', 
-    location: 'Whitefield, Bangalore', 
-    price: 12500000, 
-    area_sqft: 1950, 
-    bedrooms: 3, 
-    status: 'available', 
-    images: [], 
-    amenities: ['Clubhouse','Swimming Pool','Gym','Tennis Court','24x7 Security','Concierge','Landscaped Gardens','Children Play Area'], 
-    description: 'Iconic 3BHK in Prestige Lakeside Habitat — a 102-acre integrated township in Whitefield with a private lake, retail, and hospitality. Close to major IT parks like ITPL.', 
-    created_at: now, 
-    updated_at: now 
-  },
-  { 
-    city: 'Bangalore', 
-    builder: 'Puravankara Limited', 
-    title: 'Purva Palm Beach 2BHK', 
-    type: '2BHK', 
-    location: 'Hennur Road, Bangalore', 
-    price: 8200000, 
-    area_sqft: 1280, 
-    bedrooms: 2, 
-    status: 'available', 
-    images: [], 
-    amenities: ['Clubhouse','Swimming Pool','Gym','Jogging Track','Children Play Area','Power Backup','24x7 Security'], 
-    description: 'Well-appointed 2BHK in Purva Palm Beach on Hennur Road — a beach-themed tropical township with schools, retail, and green spaces.', 
-    created_at: now, 
-    updated_at: now 
-  },
-  { 
-    city: 'Bangalore', 
-    builder: 'Brigade Group', 
-    title: 'Brigade Orchards 3BHK', 
-    type: '3BHK', 
-    location: 'Devanahalli, Bangalore', 
-    price: 10800000, 
-    area_sqft: 1780, 
-    bedrooms: 3, 
-    status: 'available', 
-    images: [], 
-    amenities: ['Clubhouse','Golf Course','Swimming Pool','Gym','School','Hospital','Retail Mall','24x7 Security'], 
-    description: 'Spacious 3BHK in Brigade Orchards — a 135-acre township near Kempegowda International Airport with a 9-hole golf course. Perfect for frequent flyers.', 
-    created_at: now, 
-    updated_at: now 
-  },
-  { 
-    city: 'Bangalore', 
-    builder: 'Sobha Limited', 
-    title: 'Sobha Dream Acres 2BHK', 
-    type: '2BHK', 
-    location: 'Panathur, Bangalore', 
-    price: 7200000, 
-    area_sqft: 1195, 
-    bedrooms: 2, 
-    status: 'available', 
-    images: [], 
-    amenities: ['Clubhouse','Swimming Pool','Gym','Badminton Court','Children Play Area','Jogging Track','24x7 Security'], 
-    description: 'Compact 2BHK in Sobha Dream Acres at Panathur — Sobha\'s largest project with 80+ amenities and proximity to Outer Ring Road IT corridor.', 
-    created_at: now, 
-    updated_at: now 
-  },
-  { 
-    city: 'Bangalore', 
-    builder: 'Godrej Properties', 
-    title: 'Godrej Splendour 3BHK', 
-    type: '3BHK', 
-    location: 'Whitefield, Bangalore', 
-    price: 11200000, 
-    area_sqft: 1820, 
-    bedrooms: 3, 
-    status: 'available', 
-    images: [], 
-    amenities: ['Clubhouse','Swimming Pool','Gym','Jogging Track','24x7 Security','Children Play Area','Power Backup'], 
-    description: 'Elegant 3BHK in Godrej Splendour at Whitefield — trusted Godrej quality with modern design and excellent social infrastructure. Close to ITPL and tech parks.', 
-    created_at: now, 
-    updated_at: now 
-  },
+interface Area {
+  city: 'Mumbai' | 'Navi Mumbai' | 'Thane'
+  locality: string
+  // price multiplier vs a baseline (captures locality premium)
+  premium: number
+}
 
-  // ─── MUMBAI ───────────────────────────────────────────────────────────────────
-  { 
-    city: 'Mumbai', 
-    builder: 'Lodha Group', 
-    title: 'Lodha Palava Premium 3BHK', 
-    type: '3BHK', 
-    location: 'Dombivli, Mumbai MMR', 
-    price: 9500000, 
-    area_sqft: 1650, 
-    bedrooms: 3, 
-    status: 'available', 
-    images: [], 
-    amenities: ['Clubhouse','Swimming Pool','Gym','School','Hospital','Retail Mall','Landscaped Gardens','24x7 Security'], 
-    description: 'Spacious 3BHK in Lodha Palava — India\'s largest planned city with 4,500 acres, world-class infrastructure, and a thriving community. Excellent connectivity to Mumbai via train and road.', 
-    created_at: now, 
-    updated_at: now 
-  },
-  { 
-    city: 'Mumbai', 
-    builder: 'Godrej Properties', 
-    title: 'Godrej Emerald Luxury 3BHK', 
-    type: '3BHK', 
-    location: 'Thane West, Mumbai', 
-    price: 14500000, 
-    area_sqft: 1900, 
-    bedrooms: 3, 
-    status: 'available', 
-    images: [], 
-    amenities: ['Clubhouse','Swimming Pool','Gym','Jogging Track','Children Play Area','24x7 Security','Power Backup','Covered Parking'], 
-    description: 'Premium 3BHK in Godrej Emerald at Thane West — lush green surroundings with Godrej\'s trusted quality and timely delivery. Close to Eastern Express Highway.', 
-    created_at: now, 
-    updated_at: now 
-  },
-  { 
-    city: 'Mumbai', 
-    builder: 'Oberoi Realty', 
-    title: 'Oberoi Exquisite Luxury 3BHK', 
-    type: '3BHK', 
-    location: 'Goregaon East, Mumbai', 
-    price: 28000000, 
-    area_sqft: 2200, 
-    bedrooms: 3, 
-    status: 'available', 
-    images: [], 
-    amenities: ['Concierge','Swimming Pool','Gym','Spa','Tennis Court','Squash Court','Valet Parking','24x7 Security'], 
-    description: 'Luxury 3BHK in Oberoi Exquisite at Goregaon East — Oberoi\'s signature ultra-premium residences with impeccable finishes. Close to Film City and Oberoi Mall.', 
-    created_at: now, 
-    updated_at: now 
-  },
-  { 
-    city: 'Mumbai', 
-    builder: 'Hiranandani Group', 
-    title: 'Hiranandani Gardens Premium 3BHK', 
-    type: '3BHK', 
-    location: 'Powai, Mumbai', 
-    price: 32000000, 
-    area_sqft: 2050, 
-    bedrooms: 3, 
-    status: 'available', 
-    images: [], 
-    amenities: ['Clubhouse','Swimming Pool','Gym','School','Hospital','Retail High Street','Landscaped Gardens','24x7 Security'], 
-    description: 'Iconic 3BHK in Hiranandani Gardens Powai — Mumbai\'s most celebrated self-sustained township with European-style architecture. Close to IIT Bombay and corporate offices.', 
-    created_at: now, 
-    updated_at: now 
-  },
-  { 
-    city: 'Mumbai', 
-    builder: 'Rustomjee', 
-    title: 'Rustomjee Seasons Premium 3BHK', 
-    type: '3BHK', 
-    location: 'Bandra East, Mumbai', 
-    price: 42000000, 
-    area_sqft: 1950, 
-    bedrooms: 3, 
-    status: 'available', 
-    images: [], 
-    amenities: ['Concierge','Swimming Pool','Gym','Spa','Rooftop Lounge','Valet Parking','24x7 Security','Power Backup'], 
-    description: 'Premium 3BHK in Rustomjee Seasons at Bandra East — a prestigious address with proximity to BKC and excellent connectivity. Perfect for corporate professionals.', 
-    created_at: now, 
-    updated_at: now 
-  },
-
-  // ─── DELHI ────────────────────────────────────────────────────────────────────
-  { 
-    city: 'Delhi', 
-    builder: 'DLF Limited', 
-    title: 'DLF The Crest Ultra-Luxury 4BHK', 
-    type: '4BHK', 
-    location: 'DLF Phase 5, Gurgaon, Delhi NCR', 
-    price: 55000000, 
-    area_sqft: 3800, 
-    bedrooms: 4, 
-    status: 'available', 
-    images: [], 
-    amenities: ['Concierge','Swimming Pool','Gym','Spa','Tennis Court','Squash Court','Valet Parking','24x7 Security','Landscaped Gardens'], 
-    description: 'Ultra-luxury 4BHK in DLF The Crest — DLF\'s most prestigious residential address in Gurgaon with 5-star amenities and stunning views. Overlooking DLF Golf Course.', 
-    created_at: now, 
-    updated_at: now 
-  },
-  { 
-    city: 'Delhi', 
-    builder: 'M3M India', 
-    title: 'M3M Golfestate Iconic 3BHK', 
-    type: '3BHK', 
-    location: 'Sector 65, Gurgaon, Delhi NCR', 
-    price: 38000000, 
-    area_sqft: 2800, 
-    bedrooms: 3, 
-    status: 'available', 
-    images: [], 
-    amenities: ['Concierge','Swimming Pool','Gym','Spa','Golf Course View','Valet Parking','24x7 Security','Power Backup'], 
-    description: 'Iconic 3BHK in M3M Golfestate — one of India\'s most exclusive residential addresses overlooking a 9-hole executive golf course. Premium finishes and world-class amenities.', 
-    created_at: now, 
-    updated_at: now 
-  },
-  { 
-    city: 'Delhi', 
-    builder: 'Emaar India', 
-    title: 'Emaar Palm Heights Premium 3BHK', 
-    type: '3BHK', 
-    location: 'Sector 77, Gurgaon, Delhi NCR', 
-    price: 16500000, 
-    area_sqft: 2100, 
-    bedrooms: 3, 
-    status: 'available', 
-    images: [], 
-    amenities: ['Clubhouse','Swimming Pool','Gym','Tennis Court','Jogging Track','24x7 Security','Children Play Area','Landscaped Gardens'], 
-    description: 'Spacious 3BHK in Emaar Palm Heights — Emaar\'s global design sensibility with premium finishes in a well-connected Gurgaon location. Close to NH-48.', 
-    created_at: now, 
-    updated_at: now 
-  },
-  { 
-    city: 'Delhi', 
-    builder: 'Sobha Limited', 
-    title: 'Sobha International City Luxury 3BHK', 
-    type: '3BHK', 
-    location: 'Sector 109, Gurgaon, Delhi NCR', 
-    price: 18500000, 
-    area_sqft: 2250, 
-    bedrooms: 3, 
-    status: 'available', 
-    images: [], 
-    amenities: ['Clubhouse','Swimming Pool','Gym','Tennis Court','Jogging Track','Concierge','24x7 Security','Power Backup'], 
-    description: 'Premium 3BHK in Sobha International City — Sobha\'s flagship Gurgaon project with international-standard construction quality. Close to Dwarka Expressway.', 
-    created_at: now, 
-    updated_at: now 
-  },
-  { 
-    city: 'Delhi', 
-    builder: 'Godrej Properties', 
-    title: 'Godrej Meridien Luxury 3BHK', 
-    type: '3BHK', 
-    location: 'Sector 106, Gurgaon, Delhi NCR', 
-    price: 17500000, 
-    area_sqft: 2050, 
-    bedrooms: 3, 
-    status: 'available', 
-    images: [], 
-    amenities: ['Clubhouse','Swimming Pool','Gym','Squash Court','Jogging Track','24x7 Security','Children Play Area','Landscaped Gardens'], 
-    description: 'Luxury 3BHK in Godrej Meridien — a premium high-rise in Gurgaon with stunning views and Godrej\'s trusted quality. Excellent connectivity to Delhi and IGI Airport.', 
-    created_at: now, 
-    updated_at: now 
-  },
-
-  // ─── CHENNAI ──────────────────────────────────────────────────────────────────
-  { 
-    city: 'Chennai', 
-    builder: 'Casagrand Builder', 
-    title: 'Casagrand Supremus Premium 3BHK', 
-    type: '3BHK', 
-    location: 'Perambur, Chennai', 
-    price: 8500000, 
-    area_sqft: 1650, 
-    bedrooms: 3, 
-    status: 'available', 
-    images: [], 
-    amenities: ['Clubhouse','Swimming Pool','Gym','Jogging Track','Children Play Area','24x7 Security','Power Backup','Covered Parking'], 
-    description: 'Spacious 3BHK in Casagrand Supremus at Perambur — well-connected to Chennai Central and major IT corridors. Close to schools, hospitals, and shopping malls.', 
-    created_at: now, 
-    updated_at: now 
-  },
-  { 
-    city: 'Chennai', 
-    builder: 'Appaswamy Real Estates', 
-    title: 'Appaswamy Azure Modern 3BHK', 
-    type: '3BHK', 
-    location: 'Santhome, Chennai', 
-    price: 27200000, 
-    area_sqft: 1580, 
-    bedrooms: 3, 
-    status: 'available', 
-    images: [], 
-    amenities: ['Clubhouse','Swimming Pool','Gym','Jogging Track','Badminton Court','Children Play Area','24x7 Security'], 
-    description: 'Modern 3BHK in Appaswamy Azure at Santhome — stunning sea views and exceptional quality with strong rental demand.', 
-    created_at: now, 
-    updated_at: now 
-  },
-  { 
-    city: 'Chennai', 
-    builder: 'Prestige Group', 
-    title: 'Prestige Bella Vista Premium 3BHK', 
-    type: '3BHK', 
-    location: 'Porur, Chennai', 
-    price: 12500000, 
-    area_sqft: 1950, 
-    bedrooms: 3, 
-    status: 'available', 
-    images: [], 
-    amenities: ['Clubhouse','Swimming Pool','Gym','Tennis Court','Jogging Track','Concierge','24x7 Security','Power Backup'], 
-    description: 'Premium 3BHK in Prestige Bella Vista at Porur — Prestige\'s signature quality in Chennai\'s fastest-growing western suburb. Close to DLF IT Park.', 
-    created_at: now, 
-    updated_at: now 
-  },
-  { 
-    city: 'Chennai', 
-    builder: 'Godrej Properties', 
-    title: 'Godrej Ananda Affordable Luxury 3BHK', 
-    type: '3BHK', 
-    location: 'Oragadam, Chennai', 
-    price: 7800000, 
-    area_sqft: 1600, 
-    bedrooms: 3, 
-    status: 'available', 
-    images: [], 
-    amenities: ['Clubhouse','Swimming Pool','Gym','Jogging Track','Children Play Area','24x7 Security','Landscaped Gardens'], 
-    description: 'Affordable 3BHK in Godrej Ananda at Oragadam — near Chennai\'s industrial and auto hub with strong investment potential. Excellent connectivity via GST Road.', 
-    created_at: now, 
-    updated_at: now 
-  },
-  { 
-    city: 'Chennai', 
-    builder: 'TVS Emerald', 
-    title: 'TVS Emerald Jardin Premium 3BHK', 
-    type: '3BHK', 
-    location: 'Mogappair, Chennai', 
-    price: 11500000, 
-    area_sqft: 1850, 
-    bedrooms: 3, 
-    status: 'available', 
-    images: [], 
-    amenities: ['Clubhouse','Swimming Pool','Gym','Tennis Court','Jogging Track','Concierge','24x7 Security','Power Backup'], 
-    description: 'Premium 3BHK in TVS Emerald Jardin at Mogappair — TVS Group\'s quality assurance with lush green surroundings in North Chennai. Close to schools and hospitals.', 
-    created_at: now, 
-    updated_at: now 
-  },
+const AREAS: Area[] = [
+  // Mumbai (western + central + south)
+  { city: 'Mumbai', locality: 'Bandra West', premium: 1.7 },
+  { city: 'Mumbai', locality: 'Andheri West', premium: 1.25 },
+  { city: 'Mumbai', locality: 'Andheri East', premium: 1.1 },
+  { city: 'Mumbai', locality: 'Powai', premium: 1.3 },
+  { city: 'Mumbai', locality: 'Goregaon East', premium: 1.05 },
+  { city: 'Mumbai', locality: 'Malad West', premium: 1.0 },
+  { city: 'Mumbai', locality: 'Kandivali East', premium: 0.95 },
+  { city: 'Mumbai', locality: 'Borivali West', premium: 0.98 },
+  { city: 'Mumbai', locality: 'Chembur', premium: 1.15 },
+  { city: 'Mumbai', locality: 'Worli', premium: 2.1 },
+  { city: 'Mumbai', locality: 'Lower Parel', premium: 1.9 },
+  { city: 'Mumbai', locality: 'Mulund West', premium: 1.0 },
+  { city: 'Mumbai', locality: 'Ghatkopar East', premium: 1.05 },
+  { city: 'Mumbai', locality: 'Vikhroli', premium: 1.0 },
+  // Navi Mumbai
+  { city: 'Navi Mumbai', locality: 'Vashi', premium: 0.85 },
+  { city: 'Navi Mumbai', locality: 'Kharghar', premium: 0.7 },
+  { city: 'Navi Mumbai', locality: 'Nerul', premium: 0.82 },
+  { city: 'Navi Mumbai', locality: 'Panvel', premium: 0.6 },
+  { city: 'Navi Mumbai', locality: 'Airoli', premium: 0.78 },
+  { city: 'Navi Mumbai', locality: 'Ulwe', premium: 0.55 },
+  // Thane
+  { city: 'Thane', locality: 'Ghodbunder Road', premium: 0.72 },
+  { city: 'Thane', locality: 'Majiwada', premium: 0.8 },
+  { city: 'Thane', locality: 'Kolshet', premium: 0.75 },
+  { city: 'Thane', locality: 'Manpada', premium: 0.78 },
 ]
 
+const BUILDERS = [
+  'Lodha Group', 'Godrej Properties', 'Hiranandani', 'Oberoi Realty', 'Kalpataru',
+  'Runwal', 'Rustomjee', 'Piramal Realty', 'Dosti Realty', 'Mahindra Lifespaces',
+  'Wadhwa Group', 'Sunteck Realty', 'Raheja', 'Adani Realty',
+]
+
+const FACINGS = ['east', 'west', 'north', 'north-east', 'sea-facing', 'garden-facing']
+const FURNISHINGS = [
+  'unfurnished', 'semi-furnished (modular kitchen, wardrobes)',
+  'fully furnished (ACs, modular kitchen, wardrobes)', 'semi-furnished (3 ACs, basic fittings)',
+]
+const URGENCIES = ['', '', 'seller relocating — moderately pressed', 'NRI seller, wants quick close', '']
+
+// Per-BHK baselines (₹) and carpet (sqft) before locality premium.
+const CONFIGS = [
+  { type: '1BHK', bedrooms: 1, basePrice: 9_000_000, baseCarpet: 420 },
+  { type: '2BHK', bedrooms: 2, basePrice: 17_000_000, baseCarpet: 680 },
+  { type: '3BHK', bedrooms: 3, basePrice: 32_000_000, baseCarpet: 1050 },
+  { type: '4BHK', bedrooms: 4, basePrice: 58_000_000, baseCarpet: 1550 },
+]
+
+const AMENITY_POOL = [
+  'Clubhouse', 'Swimming Pool', 'Gym', '24x7 Security', 'Landscaped Gardens',
+  'Children Play Area', 'Jogging Track', 'Power Backup', 'Covered Parking',
+  'Indoor Games', 'Rooftop Deck', 'EV Charging',
+]
+
+function round(n: number, to: number) {
+  return Math.round(n / to) * to
+}
+
+function build(): SeedProperty[] {
+  const out: SeedProperty[] = []
+  let i = 0
+  for (const area of AREAS) {
+    // Each area gets a deterministic spread of configs (→ ~100 total listings).
+    const configCount = area.premium >= 1.3 ? 5 : area.premium >= 0.8 ? 4 : 3
+    for (let c = 0; c < configCount; c++) {
+      const cfg = CONFIGS[(i + c) % CONFIGS.length]
+      const builder = BUILDERS[i % BUILDERS.length]
+      const facing = FACINGS[i % FACINGS.length]
+      const furnishing = FURNISHINGS[i % FURNISHINGS.length]
+      const urgency = URGENCIES[i % URGENCIES.length]
+      const floor = 3 + ((i * 7) % 28)
+
+      const price = round(cfg.basePrice * area.premium, 100000)
+      const carpet = Math.round(cfg.baseCarpet * (0.95 + (i % 5) * 0.03))
+      const builtup = Math.round(carpet * 1.35)
+      const askPrice = round(price * 1.06, 100000) // sellers ask ~6% above realistic
+      const closeMin = round(price * 0.98, 100000)
+      const closeMax = round(price * 1.02, 100000)
+      const maintenance = round(2000 + carpet * (area.premium >= 1.3 ? 6 : 4), 500)
+      const balconies = cfg.bedrooms >= 3 ? 2 : 1
+
+      const amenities = AMENITY_POOL.filter((_, idx) => (idx + i) % 3 !== 2).slice(0, 8)
+
+      out.push({
+        city: area.city,
+        builder,
+        title: `${builder.split(' ')[0]} ${area.locality.split(' ')[0]} ${cfg.type}`,
+        type: cfg.type,
+        location: `${area.locality}, ${area.city}`,
+        price,
+        area_sqft: builtup,
+        bedrooms: cfg.bedrooms,
+        status: 'available',
+        images: [],
+        amenities,
+        description: `${cfg.type} in ${area.locality}, ${area.city}. ${carpet} sq ft carpet on the ${floor}th floor, ${facing}-facing. ${furnishing}. Well-connected, ready inventory — ideal for site visits.`,
+        carpet_area_sqft: carpet,
+        floor,
+        facing,
+        ask_price: askPrice,
+        close_price_min: closeMin,
+        close_price_max: closeMax,
+        maintenance_monthly: maintenance,
+        furnishing,
+        balconies,
+        seller_urgency: urgency || null,
+        rent_monthly: null,
+        created_at: now,
+        updated_at: now,
+      })
+      i++
+    }
+  }
+  return out
+}
+
+const SEED_PROPERTIES: SeedProperty[] = build()
+
 export default SEED_PROPERTIES
+export { SEED_PROPERTIES }

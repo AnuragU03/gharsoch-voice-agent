@@ -60,6 +60,33 @@ export async function POST(request: NextRequest) {
         })
         const g7Batch = (g7Candidates as any[]).slice(0, 30)
 
+        // ── Path A2: WARM leads without digitized history (the broker's 5000) ──
+        // These are the primary re-engage population. No visit data, but a known
+        // relationship → generic warm playbook via checkAndFireReengage.
+        const warmCandidates = await ctx.db.findMany('leads', {
+          dnd_status: { $ne: true },
+          is_deleted: { $ne: true },
+          status: { $nin: ['closed', 'lost', 'not_interested', 'wrong_number', 'booked'] },
+          $and: [
+            { $or: [
+              { is_warm_lead: true },
+              { source: 'broker_warm_list' },
+              { interest_level: { $in: ['warm', 'hot'] } },
+            ]},
+            // exclude the ones already handled by Path A (they have visit data)
+            { $or: [
+              { last_visit_property_id: { $exists: false } },
+              { last_visit_property_id: null },
+            ]},
+            { $or: [
+              { last_reengage_attempted_at: null },
+              { last_reengage_attempted_at: { $exists: false } },
+              { last_reengage_attempted_at: { $lt: intervalAgo } },
+            ]},
+          ],
+        })
+        const warmBatch = (warmCandidates as any[]).slice(0, 30)
+
         // ── Path B: Legacy cold leads without visit data ──────────────────
         const legacyCandidates = await ctx.db.findMany('leads', {
           dnd_status: { $ne: true },
@@ -79,26 +106,28 @@ export async function POST(request: NextRequest) {
         const legacyBatch = (legacyCandidates as any[]).slice(0, 20)
 
         await ctx.think('decision',
-          `Found ${g7Batch.length} G7 visit-data leads + ${legacyBatch.length} legacy cold leads. Processing G7 path first.`,
-          { confidence: 1.0, metadata: { g7_count: g7Batch.length, legacy_count: legacyBatch.length } }
+          `Found ${g7Batch.length} visit-data + ${warmBatch.length} generic-warm + ${legacyBatch.length} legacy cold leads.`,
+          { confidence: 1.0, metadata: { g7_count: g7Batch.length, warm_count: warmBatch.length, legacy_count: legacyBatch.length } }
         )
 
         let triggeredCount = 0
         const lead_details: Array<Record<string, any>> = []
 
-        // ── Process G7 leads via reengagerService ─────────────────────────
-        for (const lead of g7Batch) {
+        // ── Process G7 (personalized) + warm (generic) leads via reengagerService ──
+        // Same entry point; checkAndFireReengage picks personalized vs generic mode.
+        for (const lead of [...g7Batch, ...warmBatch]) {
+          const path = lead.last_visit_property_id ? 'g7' : 'warm'
           try {
             const result = await checkAndFireReengage(String(lead._id), ctx)
             if (result.ok) {
               triggeredCount++
-              lead_details.push({ lead_id: String(lead._id), lead_name: lead.name, status: 'triggered', path: 'g7', call_id: result.call_id })
+              lead_details.push({ lead_id: String(lead._id), lead_name: lead.name, status: 'triggered', path, call_id: result.call_id })
               await new Promise((r) => setTimeout(r, 30000)) // 30-sec stagger
             } else {
-              lead_details.push({ lead_id: String(lead._id), lead_name: lead.name, status: 'skipped', path: 'g7', reason: result.reason })
+              lead_details.push({ lead_id: String(lead._id), lead_name: lead.name, status: 'skipped', path, reason: result.reason })
             }
           } catch (err: any) {
-            lead_details.push({ lead_id: String(lead._id), lead_name: lead.name, status: 'error', path: 'g7', error: err.message })
+            lead_details.push({ lead_id: String(lead._id), lead_name: lead.name, status: 'error', path, error: err.message })
           }
         }
 
@@ -178,7 +207,7 @@ export async function POST(request: NextRequest) {
           await new Promise((r) => setTimeout(r, 30000)) // 30-sec stagger
         }
 
-        const totalScanned = g7Batch.length + legacyBatch.length
+        const totalScanned = g7Batch.length + warmBatch.length + legacyBatch.length
         await ctx.think('result_analysis',
           `Processed ${totalScanned} leads (${g7Batch.length} G7 + ${legacyBatch.length} legacy). Triggered ${triggeredCount} call(s).`,
           { confidence: 0.95, metadata: { triggered: triggeredCount, total: totalScanned } }

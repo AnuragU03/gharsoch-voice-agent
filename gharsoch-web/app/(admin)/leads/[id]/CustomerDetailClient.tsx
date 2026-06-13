@@ -42,16 +42,25 @@ export function CustomerDetailClient({
   const [isAutoOpened, setIsAutoOpened] = useState(true)
 
   useEffect(() => {
+    // Statuses that mean "a call is live or waiting to be answered right now".
+    // webrtc_ready matters: in test transport the agent waits for a human to join,
+    // so the modal must open BEFORE the call reaches in_progress.
+    const ACTIVE_STATUSES = ['in_progress', 'in-progress', 'ringing', 'webrtc_ready', 'room_created', 'queued']
+
     const checkActiveCall = async () => {
       if (document.visibilityState === 'hidden') return
       try {
-        const res = await fetch(`/api/calls?lead_id=${lead._id}&status=in_progress&limit=1`)
+        const res = await fetch(`/api/calls/lead/${lead._id}`)
         const data = await res.json()
-        if (data.data?.[0]) {
+        const latest = data.data?.[0]
+        const status = String(latest?.call_status || latest?.status || '').toLowerCase()
+        // Only treat recent calls as active — a stale webrtc_ready from a dead room shouldn't reopen the modal.
+        const ageMs = latest?.created_at ? Date.now() - new Date(latest.created_at).getTime() : Infinity
+        if (latest && ACTIVE_STATUSES.includes(status) && ageMs < 15 * 60 * 1000) {
           if (!activeCallId) {
             setIsAutoOpened(true) // Assumed auto opened if detected by polling first
           }
-          setActiveCallId(data.data[0]._id)
+          setActiveCallId(latest._id)
           setIsLiveCallOpen(true)
           setIsCallActive(true)
         } else {

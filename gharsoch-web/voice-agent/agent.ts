@@ -83,6 +83,87 @@ export function buildTools(deps: ToolDeps): llm.ToolContext {
       execute: async (args) => callBusinessTool(deps, 'check_availability', args),
     }),
 
+    search_properties: llm.tool({
+      description:
+        'Search live property inventory when the customer asks what options exist, or to find alternatives ' +
+        'matching their budget/location/type. Use the results to pitch — never invent properties.',
+      parameters: z.object({
+        location: z.string().nullish().describe('Area/city the customer wants, e.g. "Andheri", "Ahmedabad"'),
+        property_type: z.string().nullish().describe('e.g. "2BHK", "3BHK", "Villa"'),
+        max_budget_lakhs: z.number().nullish().describe('Maximum budget in lakhs, e.g. 75'),
+      }),
+      execute: async (args) => callBusinessTool(deps, 'search_properties', args),
+    }),
+
+    reschedule_appointment: llm.tool({
+      description:
+        'Move the customer\'s EXISTING upcoming appointment to a new day/time. Use when they say they cannot make it ' +
+        'but want a different slot. Call ONLY after they confirm the new day and time.',
+      parameters: z.object({
+        preferred_date: z.string().nullish().describe('New date, e.g. "2026-06-14" or "Sunday"'),
+        preferred_time: z.string().nullish().describe('New time, e.g. "11 AM"'),
+        scheduled_at: z.string().nullish().describe('New ISO datetime if known'),
+        notes: z.string().nullish(),
+      }),
+      execute: async (args) => callBusinessTool(deps, 'reschedule_appointment', args),
+    }),
+
+    cancel_appointment: llm.tool({
+      description:
+        'Cancel the customer\'s existing upcoming appointment when they clearly do not want to come and do not want ' +
+        'a new slot. Offer to reschedule FIRST; cancel only if they refuse.',
+      parameters: z.object({
+        reason: z.string().nullish().describe('Why they are cancelling, in brief'),
+      }),
+      execute: async (args) => callBusinessTool(deps, 'cancel_appointment', args),
+    }),
+
+    confirm_appointment: llm.tool({
+      description:
+        'Mark the customer\'s upcoming appointment as CONFIRMED when they say yes, they will come ' +
+        '(reminder-call flow). Do not use for new bookings — that is book_appointment.',
+      parameters: z.object({
+        notes: z.string().nullish(),
+      }),
+      execute: async (args) => callBusinessTool(deps, 'confirm_appointment', args),
+    }),
+
+    calculate_affordability: llm.tool({
+      description:
+        'Calculate the approximate monthly EMI and whether the property fits the customer\'s budget. ' +
+        'Use when they ask about EMI, loan, or "can I afford it". The backend does ALL math — speak its result, never compute yourself.',
+      parameters: z.object({
+        property_price_lakhs: z.number().describe('Property price in lakhs, e.g. 75'),
+        down_payment_lakhs: z.number().nullish().describe('Down payment in lakhs'),
+        monthly_income: z.number().nullish().describe('Customer monthly income in rupees, if shared'),
+        existing_emi: z.number().nullish().describe('Existing EMIs in rupees/month, if shared'),
+        tenure_years: z.number().nullish().describe('Loan tenure in years (default 20)'),
+      }),
+      execute: async (args) => callBusinessTool(deps, 'calculate_affordability', args),
+    }),
+
+    log_objection: llm.tool({
+      description:
+        'Log a specific objection the customer raised (price, location, timing, family decision, financing, ' +
+        'competition, possession timeline). Call once per distinct objection — this powers follow-up targeting.',
+      parameters: z.object({
+        category: z.enum(['price', 'location', 'family_decision', 'timing', 'financing', 'competition', 'possession_timeline', 'other']),
+        details: z.string().nullish().describe('What exactly they said, in brief'),
+      }),
+      execute: async (args) => callBusinessTool(deps, 'log_objection', args),
+    }),
+
+    flag_escalation: llm.tool({
+      description:
+        'Flag the call for HUMAN broker follow-up when the customer explicitly asks to speak to a person, is a very ' +
+        'hot lead needing personal attention, or raises something you cannot resolve. Tell them the broker will call back.',
+      parameters: z.object({
+        reason: z.string().describe('Why human attention is needed'),
+        urgency: z.enum(['high', 'medium', 'low']).nullish(),
+      }),
+      execute: async (args) => callBusinessTool(deps, 'flag_escalation', args),
+    }),
+
     request_callback: llm.tool({
       description:
         'Capture a callback request when the customer is busy/driving and wants to be called later ' +

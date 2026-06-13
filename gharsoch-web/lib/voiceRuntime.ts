@@ -1,6 +1,7 @@
 import { AccessToken, RoomServiceClient, SipClient } from 'livekit-server-sdk'
 import type { Room, SIPParticipantInfo } from 'livekit-server-sdk'
 import { getCollection } from '@/lib/mongodb'
+import { startCallRecording } from '@/lib/voiceRecording'
 
 type VoiceOperation = 'triggerOutboundCall' | 'getCallDetails' | 'endCall' | 'listActiveCalls'
 
@@ -255,7 +256,12 @@ export async function triggerOutboundCall(
         status: 'webrtc_ready',
         voice_status: 'webrtc_ready',
         join_url: joinUrl,
+        // Pre-call brief: exactly what the agent received — surfaced in Call Review
+        call_brief: metadata,
       })
+
+      // Recording is best-effort: no-op until Azure storage is configured.
+      void startCallRecording(roomName, callDocId)
 
       opts?.logHook?.({
         stage: 'response',
@@ -324,7 +330,12 @@ export async function triggerOutboundCall(
       call_status: 'room_created',
       status: 'room_created',
       voice_status: 'room_created',
+      // Pre-call brief: exactly what the agent received — surfaced in Call Review
+      call_brief: metadata,
     })
+
+    // Recording is best-effort: no-op until Azure storage is configured.
+    void startCallRecording(roomName, callDocId)
 
     const cleanName = params.customerName ? stripHonorifics(params.customerName) : 'Customer'
     const participant = await sipClient.createSipParticipant(
@@ -459,6 +470,21 @@ export async function triggerReengageCall(params: {
   brokerName?: string
   brokerPhone?: string
   leadId?: string
+  // Corpus playbook context (all optional — prompt degrades gracefully without them)
+  minCarpetSqft?: number | string
+  facingPref?: string
+  areaReason?: string
+  objectionHistory?: string
+  propertyCarpetSqft?: number | string
+  propertyFloor?: number | string
+  propertyFacing?: string
+  propertyAskPrice?: string
+  sellerUrgency?: string
+  // Generic warm mode (no per-lead history — the 5000-warm-lead reality):
+  // when true, the prompt uses the deliberately generic 4-step warm playbook
+  // and pitches genericInventoryPitch instead of a specific past property.
+  warmGeneric?: boolean
+  genericInventoryPitch?: string
 }, opts?: { logHook?: VoiceLogHook }): Promise<VoiceCallResponse> {
   return triggerOutboundCall({
     customerPhone: params.phone,
@@ -469,6 +495,8 @@ export async function triggerReengageCall(params: {
     leadId: params.leadId,
     metadata: {
       call_purpose: 'reengage',
+      warm_generic: params.warmGeneric ? 'true' : '',
+      generic_inventory_pitch: params.genericInventoryPitch || '',
       customer_name: params.name,
       visit_type: params.visitType,
       last_visit_property: params.lastVisitProperty,
@@ -481,6 +509,15 @@ export async function triggerReengageCall(params: {
       budget_range: params.budgetRange || '',
       broker_name: params.brokerName || 'Aapka broker',
       broker_phone: params.brokerPhone || '',
+      min_carpet_sqft: params.minCarpetSqft ? String(params.minCarpetSqft) : '',
+      facing_pref: params.facingPref || '',
+      area_reason: params.areaReason || '',
+      objection_history: params.objectionHistory || '',
+      property_carpet_sqft: params.propertyCarpetSqft ? String(params.propertyCarpetSqft) : '',
+      property_floor: params.propertyFloor ? String(params.propertyFloor) : '',
+      property_facing: params.propertyFacing || '',
+      property_ask_price: params.propertyAskPrice || '',
+      seller_urgency: params.sellerUrgency || '',
     },
   }, opts)
 }

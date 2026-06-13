@@ -20,9 +20,22 @@ import {
   type FleetAgentDef,
   type FleetRunInput,
 } from './fleet'
+import { decideLeadOwner, matchmakerMayProspect, hasVisitHistory } from './rules'
 
 export { FLEET, getFleetAgent, listFleetAgents }
+export { decideLeadOwner, matchmakerMayProspect, hasVisitHistory }
+export { applyCallOutcome } from './stateMachine'
+export { recordAgentNote, getLeadConversationContext } from './memory'
+export { reconcilePostCall } from './postCall'
 export type { FleetAgentDef, FleetRunInput }
+
+/**
+ * Confidence routing for lead.qualified: below this score the lead is NOT worth
+ * an immediate matchmaker dial — nurture flows (follow-up cron) keep custody.
+ * Mirrors the converter's historical >=60 gate so behavior doesn't change,
+ * it just lives in ONE place now.
+ */
+export const MATCHMAKER_CONFIDENCE_THRESHOLD = 60
 
 /** Discriminated business events the orchestrator routes. */
 export type FleetEvent =
@@ -32,6 +45,7 @@ export type FleetEvent =
   | { type: 'property.created'; propertyId?: string }
   | { type: 'property.price_dropped'; propertyId: string; payload?: Record<string, any> }
   | { type: 'campaign.launched'; campaignId: string }
+  | { type: 'call.completed'; callId: string; leadId?: string; outcome?: string }
 
 export interface DispatchResult {
   event: string
@@ -90,9 +104,9 @@ export function dispatchEvent(event: FleetEvent): DispatchResult {
       break
 
     case 'lead.created':
-      // Re-engager owns leads with visit history; otherwise the Matchmaker pairs them.
-      // (Re-engager sets matchmaker_skip_until, so both firing is safe — but we route
-      //  by intent to avoid redundant work.)
+      // Ownership rules (./rules.ts): visit-history leads → re-engager (ONE call
+      // that carries matchmaker-style property context); fresh leads → matchmaker.
+      // Same rules the matchmaker cron uses, so routing can never disagree with it.
       if (event.hasVisitHistory) {
         fire('dead_lead_reengager', { leadId: event.leadId })
       } else {
@@ -101,7 +115,13 @@ export function dispatchEvent(event: FleetEvent): DispatchResult {
       break
 
     case 'lead.qualified':
-      fire('matchmaker', { leadId: event.leadId })
+      // Confidence routing: hot/warm leads get an immediate matchmaker pass;
+      // low-score leads stay with nurture flows instead of burning a cold dial.
+      if (event.score != null && event.score < MATCHMAKER_CONFIDENCE_THRESHOLD) {
+        skipped.push({ id: 'matchmaker', reason: `low_confidence_${event.score}` })
+      } else {
+        fire('matchmaker', { leadId: event.leadId })
+      }
       break
 
     case 'property.created':
@@ -114,6 +134,11 @@ export function dispatchEvent(event: FleetEvent): DispatchResult {
 
     case 'campaign.launched':
       fire('campaign_conductor', { campaignId: event.campaignId })
+      break
+
+    case 'call.completed':
+      // Reconcile the lead with what happened on the call (state machine + memory).
+      fire('post_call_reconciler', { callId: event.callId, leadId: event.leadId })
       break
   }
 

@@ -4,7 +4,7 @@ import { useState, useTransition } from 'react'
 import { Pill } from '@/components/Pill'
 import { toast } from '@/lib/toast'
 import { updateSettingAction } from '@/app/actions/settings'
-import type { SystemConfig, ConfigKey, IntegrationStatus } from '@/lib/services/systemConfigService'
+import type { SystemConfig, ConfigKey, IntegrationStatus, GenericInventory } from '@/lib/services/systemConfigService'
 import type { PillVariant } from '@/components/Pill'
 import { WhatsappBadge } from '@/components/settings/WhatsappBadge'
 import { CalendarSyncToggle } from '@/components/settings/CalendarSyncToggle'
@@ -242,6 +242,99 @@ function AvailabilityEditor({ slots, onSave }: { slots: string[], onSave: (slots
   )
 }
 
+/* ── generic inventory editor (warm-lead pitch range) ─────── */
+
+function GenericInventoryEditor({
+  value,
+  onSave,
+}: {
+  value: GenericInventory
+  onSave: (v: GenericInventory) => Promise<any>
+}) {
+  const [draft, setDraft] = useState<GenericInventory>(value)
+  const [localitiesText, setLocalitiesText] = useState((value.sample_localities || []).join(', '))
+  const [pending, startTransition] = useTransition()
+
+  const inputStyle: React.CSSProperties = {
+    padding: '6px 10px', borderRadius: 6, border: '1px solid var(--hairline)',
+    background: 'var(--surface-2)', fontSize: 13, outline: 'none', width: 80,
+  }
+  const fieldLabel: React.CSSProperties = { fontSize: 12, color: 'var(--ink-3)', marginBottom: 4 }
+
+  const num = (n: number) => (Number.isFinite(n) ? n : 0)
+  const preview = (() => {
+    const bhk = draft.bhk_min === draft.bhk_max ? `${draft.bhk_min} BHK` : `${draft.bhk_min} to ${draft.bhk_max} BHK`
+    const areas = localitiesText.trim() ? ` around ${localitiesText.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 5).join(', ')}` : ''
+    return `${bhk} options, ₹${draft.price_min_cr} to ${draft.price_max_cr} crore${areas}`
+  })()
+
+  const handleSave = () => {
+    const next: GenericInventory = {
+      bhk_min: num(draft.bhk_min),
+      bhk_max: num(draft.bhk_max),
+      price_min_cr: num(draft.price_min_cr),
+      price_max_cr: num(draft.price_max_cr),
+      sample_localities: localitiesText.split(',').map((s) => s.trim()).filter(Boolean),
+    }
+    startTransition(async () => {
+      try {
+        await onSave(next)
+        toast('Saved generic inventory pitch')
+      } catch {
+        toast('Failed to save inventory pitch')
+      }
+    })
+  }
+
+  return (
+    <div style={{ padding: '16px 18px' }}>
+      <div style={{ fontSize: 12, color: 'var(--ink-3)', marginBottom: 14 }}>
+        What the warm-lead agent mentions to your 5000 leads — a deliberately generic range
+        (no per-lead history). The agent speaks the preview line below.
+      </div>
+
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 18, marginBottom: 14 }}>
+        <div>
+          <div style={fieldLabel}>BHK range</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <input type="number" min={1} max={6} value={draft.bhk_min} disabled={pending}
+              onChange={(e) => setDraft((d) => ({ ...d, bhk_min: Number(e.target.value) }))} style={inputStyle} />
+            <span style={{ color: 'var(--ink-3)' }}>to</span>
+            <input type="number" min={1} max={6} value={draft.bhk_max} disabled={pending}
+              onChange={(e) => setDraft((d) => ({ ...d, bhk_max: Number(e.target.value) }))} style={inputStyle} />
+          </div>
+        </div>
+        <div>
+          <div style={fieldLabel}>Price band (₹ crore)</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <input type="number" min={0} step={0.5} value={draft.price_min_cr} disabled={pending}
+              onChange={(e) => setDraft((d) => ({ ...d, price_min_cr: Number(e.target.value) }))} style={inputStyle} />
+            <span style={{ color: 'var(--ink-3)' }}>to</span>
+            <input type="number" min={0} step={0.5} value={draft.price_max_cr} disabled={pending}
+              onChange={(e) => setDraft((d) => ({ ...d, price_max_cr: Number(e.target.value) }))} style={inputStyle} />
+          </div>
+        </div>
+      </div>
+
+      <div style={{ marginBottom: 14 }}>
+        <div style={fieldLabel}>Sample localities (comma-separated)</div>
+        <input type="text" value={localitiesText} disabled={pending}
+          onChange={(e) => setLocalitiesText(e.target.value)}
+          placeholder="Andheri, Powai, Chembur, Thane, Vashi"
+          style={{ ...inputStyle, width: '100%', maxWidth: 460 }} />
+      </div>
+
+      <div style={{ fontSize: 12.5, color: 'var(--ink-2)', background: 'var(--surface-3)', borderRadius: 6, padding: '8px 12px', marginBottom: 14 }}>
+        Agent says: “…{preview}…”
+      </div>
+
+      <button onClick={handleSave} disabled={pending} className="btn sm primary">
+        {pending ? 'Saving…' : 'Save inventory pitch'}
+      </button>
+    </div>
+  )
+}
+
 /* ── panel wrapper ──────────────────────────────────────── */
 
 function SettingsPanel({ title, children }: { title: string; children: React.ReactNode }) {
@@ -334,6 +427,14 @@ export function SettingsSection({ config }: { config: SystemConfig }) {
         <ReadOnlyRow
           label="Data retention"
           value={`${config.data_retention_days} days`}
+        />
+      </SettingsPanel>
+
+      {/* Warm-lead inventory pitch */}
+      <SettingsPanel title="Warm-lead inventory pitch">
+        <GenericInventoryEditor
+          value={config.generic_inventory}
+          onSave={(v) => updateSettingAction('generic_inventory', v)}
         />
       </SettingsPanel>
 

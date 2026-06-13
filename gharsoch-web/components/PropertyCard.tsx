@@ -130,6 +130,22 @@ export function PropertyCard({
             <div className="pcard-meta">
               {[property.location, property.type, `${property.area_sqft} sqft`, property.builder].filter(Boolean).join(' · ')}
             </div>
+            {(() => {
+              // Voice-agent pitch line — the concrete facts the agent quotes on calls
+              const p = property as any
+              const parts = [
+                p.carpet_area_sqft ? `${p.carpet_area_sqft} carpet` : '',
+                p.floor ? `${p.floor}F` : '',
+                p.facing ? `${p.facing}-facing` : '',
+                p.maintenance_monthly ? `maint ₹${Math.round(p.maintenance_monthly / 1000)}k` : '',
+                p.close_price_min ? `closes ~${formatPrice(Number(p.close_price_min))}` : '',
+                p.rent_monthly ? `rent ₹${Math.round(p.rent_monthly / 1000)}k` : '',
+              ].filter(Boolean)
+              if (!parts.length) {
+                return <div className="pcard-meta text-amber-600/80" title="Add carpet/floor/facing/close-band so the voice agent can pitch this property with specifics">pitch data missing</div>
+              }
+              return <div className="pcard-meta" title="What the voice agent quotes on calls">{parts.join(' · ')}</div>
+            })()}
             <div className="pcard-foot">
               <span className="price">{formatPrice(Number(property.price || 0))}</span>
               {footerBadge(property)}

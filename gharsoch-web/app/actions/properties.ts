@@ -33,6 +33,12 @@ export async function savePropertyAction(formData: FormData) {
   await requireRole(['admin', 'tech'])
   // Phase 11.5: stamp and filter properties by session.user.brokerage_id.
   const id = String(formData.get('id') || '')
+  const numOrNull = (key: string) => {
+    const raw = String(formData.get(key) ?? '').trim()
+    return raw ? Number(raw) : null
+  }
+  const strOrNull = (key: string) => String(formData.get(key) ?? '').trim() || null
+
   const payload = {
     title: String(formData.get('title') || '').trim(),
     builder: String(formData.get('builder') || '').trim(),
@@ -45,6 +51,18 @@ export async function savePropertyAction(formData: FormData) {
     status: String(formData.get('status') || 'available').trim(),
     description: String(formData.get('description') || '').trim(),
     amenities: parseAmenities(formData.get('amenities')),
+    // Call-corpus pitch fields — what the voice agent quotes on calls
+    carpet_area_sqft: numOrNull('carpet_area_sqft'),
+    floor: numOrNull('floor'),
+    facing: strOrNull('facing'),
+    ask_price: numOrNull('ask_price'),
+    close_price_min: numOrNull('close_price_min'),
+    close_price_max: numOrNull('close_price_max'),
+    maintenance_monthly: numOrNull('maintenance_monthly'),
+    furnishing: strOrNull('furnishing'),
+    balconies: numOrNull('balconies'),
+    seller_urgency: strOrNull('seller_urgency'),
+    rent_monthly: numOrNull('rent_monthly'),
   }
 
   if (!payload.title || !payload.builder || !payload.city || !payload.location || !payload.price) {
@@ -145,6 +163,30 @@ export async function updatePropertyAction(formData: FormData) {
   if (formData.has('images')) {
     updates.images = parseImages(formData.get('images'))
   }
+
+  // Call-corpus pitch fields — what the voice agent quotes on calls.
+  // Only write a field when the form actually carried it, so partial updates
+  // never blank out existing pitch data.
+  const numField = (key: string) => {
+    if (!formData.has(key)) return
+    const raw = String(formData.get(key) ?? '').trim()
+    updates[key] = raw ? Number(raw) : null
+  }
+  const strField = (key: string) => {
+    if (!formData.has(key)) return
+    updates[key] = String(formData.get(key) ?? '').trim() || null
+  }
+  numField('carpet_area_sqft')
+  numField('floor')
+  strField('facing')
+  numField('ask_price')
+  numField('close_price_min')
+  numField('close_price_max')
+  numField('maintenance_monthly')
+  strField('furnishing')
+  numField('balconies')
+  strField('seller_urgency')
+  numField('rent_monthly')
 
   if (Object.keys(updates).length === 0) {
     return { ok: false, error: 'No valid property fields provided for update.' }

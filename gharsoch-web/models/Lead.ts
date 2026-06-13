@@ -24,6 +24,9 @@ export interface Lead {
   availability_window: string
   availability_days: string[]
   interest_level: string
+  /** Marks one of the broker's existing warm relationships (imported warm list).
+   *  Routes to the generic warm re-engage playbook, never cold matchmaker prospecting. */
+  is_warm_lead?: boolean
   qualification_status: string
   lead_score: number
   last_contacted_at: Date | null
@@ -57,6 +60,23 @@ export interface Lead {
   last_call_summary?: string | null
   /** Escalation counter — incremented by flag_escalation tool in G2 */
   escalation_count?: number
+
+  // --- Call-corpus requirement fields (all optional) ---
+  // Extracted from real broker calls (voice-agent/call-corpus): the spec a broker
+  // actually anchors on when re-engaging ("2BHK above 700 carpet, Kanjurmarg East
+  // because relatives nearby, vastu-sensitive, buying not renting").
+  /** buy | rent — call 05 shows rental is a distinct flow with different qualification */
+  purpose?: 'buy' | 'rent' | null
+  /** Minimum carpet area requirement in sq ft (e.g. 700) */
+  min_carpet_sqft?: number | null
+  /** Facing/vastu preference (e.g. 'north-east') — call 04: S/W-facing units rejected on vastu */
+  facing_pref?: string | null
+  /** Whether vastu compliance is a hard requirement */
+  vastu_required?: boolean | null
+  /** WHY this area — the memory anchor brokers reuse (e.g. 'relatives nearby', 'office at Godrej One → East side') */
+  area_reason?: string | null
+  /** Monthly rent budget in INR when purpose='rent' (e.g. 60000) */
+  rent_budget?: number | null
 
   // --- G7: Re-engage agent fields (all optional) ---
   /** Type of previous engagement */

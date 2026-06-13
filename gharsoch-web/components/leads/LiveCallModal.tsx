@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { SerializedLead } from '@/lib/services/leadService'
 import type { SerializedCall } from '@/lib/services/callService'
+import { WebRtcCallPanel } from '@/components/calls/WebRtcCallPanel'
 
 interface LiveCallModalProps {
   open: boolean
@@ -101,6 +102,15 @@ export function LiveCallModal({ open, onOpenChange, lead, vapiCallId, activeCall
             {getStatusBadge(activeCall?.call_status || 'connecting')}
           </div>
         </DialogHeader>
+
+        {/* In-app answer leg: WebRTC test calls are answered right here instead of meet.livekit.io */}
+        {activeCall &&
+          ((activeCall as any).voice_status === 'webrtc_ready' || (activeCall as any).join_url) &&
+          !['completed', 'ended', 'failed', 'missed'].includes(activeCall.call_status?.toLowerCase() || '') && (
+            <div className="px-6 py-3 border-b shrink-0 bg-muted/20">
+              <WebRtcCallPanel callId={activeCall._id} />
+            </div>
+          )}
 
         <div className="flex-1 flex overflow-hidden bg-muted/10">
           {/* Transcript Feed */}

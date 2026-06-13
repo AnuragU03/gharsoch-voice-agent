@@ -1,6 +1,7 @@
 import { AccessToken, RoomServiceClient, SipClient } from 'livekit-server-sdk'
 import type { Room, SIPParticipantInfo } from 'livekit-server-sdk'
 import { getCollection } from '@/lib/mongodb'
+import { startCallRecording } from '@/lib/voiceRecording'
 
 type VoiceOperation = 'triggerOutboundCall' | 'getCallDetails' | 'endCall' | 'listActiveCalls'
 
@@ -259,6 +260,9 @@ export async function triggerOutboundCall(
         call_brief: metadata,
       })
 
+      // Recording is best-effort: no-op until Azure storage is configured.
+      void startCallRecording(roomName, callDocId)
+
       opts?.logHook?.({
         stage: 'response',
         operation: 'triggerOutboundCall',
@@ -329,6 +333,9 @@ export async function triggerOutboundCall(
       // Pre-call brief: exactly what the agent received — surfaced in Call Review
       call_brief: metadata,
     })
+
+    // Recording is best-effort: no-op until Azure storage is configured.
+    void startCallRecording(roomName, callDocId)
 
     const cleanName = params.customerName ? stripHonorifics(params.customerName) : 'Customer'
     const participant = await sipClient.createSipParticipant(

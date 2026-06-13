@@ -71,6 +71,7 @@
     "googleapis": "^171.4.0",
     "input-otp": "^1.4.2",
     "jose": "^6.2.2",
+    "livekit-client": "^2.19.2",
     "livekit-server-sdk": "^2.15.4",
     "lucide-react": "^0.441.0",
     "mongodb": "^5.9.2",

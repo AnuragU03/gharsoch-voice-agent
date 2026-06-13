@@ -9,6 +9,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { ArrowLeft, Phone, Clock, BrainCircuit, FileText, AlertTriangle, CheckCircle2 } from 'lucide-react'
 import type { CallDetail } from '@/lib/services/callService'
 import { ToolActivityPanel } from '@/components/calls/ToolActivityPanel'
+import { WebRtcCallPanel } from '@/components/calls/WebRtcCallPanel'
 import { ActionItemsList } from '@/components/calls/ActionItemsList'
 
 import { toast } from 'sonner'
@@ -121,21 +122,15 @@ export function CallReviewClient({ initialCall }: { initialCall: CallDetail }) {
               </CardTitle>
             </CardHeader>
             <CardContent className="p-0 flex flex-col">
-              {(call as any).join_url && (call as any).voice_status === 'webrtc_ready' && (
-                <div className="p-4 border-b bg-muted/10 flex items-center justify-between gap-3">
-                  <div className="text-sm text-muted-foreground">
-                    WebRTC test call — join from your browser to talk to the agent as this customer.
+              {(call as any).voice_status === 'webrtc_ready' &&
+                !['completed', 'ended', 'failed', 'missed'].includes(String(call.call_status || '').toLowerCase()) && (
+                  <div className="p-4 border-b bg-muted/10 space-y-2">
+                    <div className="text-sm text-muted-foreground">
+                      WebRTC test call — answer right here to talk to the agent as this customer.
+                    </div>
+                    <WebRtcCallPanel callId={call._id} />
                   </div>
-                  <a
-                    href={(call as any).join_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="shrink-0 inline-flex items-center rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:opacity-90"
-                  >
-                    Join call
-                  </a>
-                </div>
-              )}
+                )}
               {(call as any).call_brief && (
                 <details className="border-b bg-muted/10">
                   <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-muted-foreground hover:text-foreground">

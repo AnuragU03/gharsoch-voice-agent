@@ -93,12 +93,18 @@ export const INACTIVITY_WATCHDOG_INTERVAL_SECONDS = 5
 export const USER_AWAY_TIMEOUT_SECONDS = 20
 
 // ─── Goodbye detection (deterministic auto-end) ────────────────────────────
+// CRITICAL: only UNAMBIGUOUS sign-offs. Politeness/greeting words (धन्यवाद /
+// thank you / शुक्रिया / namaste / namaskar) are said NORMALLY mid-call — an
+// Indian broker thanks the customer constantly and opens with namaste — so
+// matching them falsely ends live calls (and would instantly kill inbound calls,
+// whose greeting IS "नमस्ते"). Real closings come from the LLM's end_call tool;
+// this list is just a backstop for clear "I'm hanging up now" phrases.
 export const AGENT_GOODBYE_PHRASES = [
-  'धन्यवाद', 'dhanyawad', 'dhanyavaad', 'शुक्रिया', 'alvida',
-  'bye', 'goodbye', 'take care', 'thank you for your time',
-  'have a good day', 'have a nice day',
-  'आभारी', 'निरोप', 'येतो',
-  'namaste', 'namaskar', 'नमस्ते', 'नमस्कार',
+  'alvida', 'अलविदा',
+  'take care', 'have a good day', 'have a nice day', 'have a great day',
+  'thank you for your time', 'thanks for your time',
+  'goodbye', 'good bye', 'bye bye', 'bye-bye',
+  'निरोप', 'येतो',
 ]
 
 // Only UNAMBIGUOUS goodbyes — words like "ठीक"/"accha"/"okay"/"nahi" are normal

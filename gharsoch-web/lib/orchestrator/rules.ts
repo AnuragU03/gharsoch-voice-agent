@@ -43,18 +43,17 @@ export function hasVisitHistory(lead: any): boolean {
 }
 
 /**
- * A "warm" lead is one of the broker's thousands of existing relationships — no
- * digitized history, but known and worth a generic re-engagement call (NOT cold
- * prospecting). Marked at import via is_warm_lead / source='broker_warm_list',
- * or an explicit interest_level of 'warm'/'hot'.
+ * A "warm" lead is one of the broker's existing RELATIONSHIPS — no digitized
+ * history, but known, worth a generic re-engagement call (NOT cold prospecting).
+ * This is an explicit property of the lead's origin, set when the broker's warm
+ * list is imported (is_warm_lead / source='broker_warm_list').
+ *
+ * Deliberately NOT keyed on interest_level: that field is a SCORE the converter
+ * derives (a fresh cold lead can score "warm" yet have no relationship), so using
+ * it here would misroute brand-new cold leads into the warm playbook.
  */
 export function isWarmLead(lead: any): boolean {
-  return Boolean(
-    lead?.is_warm_lead === true ||
-    lead?.source === 'broker_warm_list' ||
-    lead?.interest_level === 'warm' ||
-    lead?.interest_level === 'hot'
-  )
+  return Boolean(lead?.is_warm_lead === true || lead?.source === 'broker_warm_list')
 }
 
 const TERMINAL_STATUSES = ['closed', 'lost', 'not_interested', 'wrong_number']

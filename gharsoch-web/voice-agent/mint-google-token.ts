@@ -18,7 +18,21 @@ import 'dotenv/config'
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
+import { exec } from 'node:child_process'
 import { google } from 'googleapis'
+
+/** Best-effort: open the consent URL in the default browser (Win/mac/Linux). */
+function openBrowser(target: string) {
+  const cmd =
+    process.platform === 'win32'
+      ? `start "" "${target}"`
+      : process.platform === 'darwin'
+        ? `open "${target}"`
+        : `xdg-open "${target}"`
+  exec(cmd, (err) => {
+    if (err) console.log('(could not auto-open browser — copy the URL above manually)')
+  })
+}
 
 async function main() {
   const clientId = process.env.GOOGLE_CALENDAR_CLIENT_ID
@@ -86,9 +100,11 @@ async function main() {
 
   server.listen(port, () => {
     console.log(`Listening on ${redirectUri} for the OAuth callback…`)
-    console.log('\nOpen this URL and log in with the BROKER Google account:\n')
+    console.log('\nOpening your browser to log in with the BROKER Google account.')
+    console.log('If it does not open, copy this URL manually:\n')
     console.log(authUrl)
     console.log('\n(If the Next dev server is running on this port, stop it first.)')
+    openBrowser(authUrl)
   })
   server.on('error', (err: any) => {
     if (err?.code === 'EADDRINUSE') {

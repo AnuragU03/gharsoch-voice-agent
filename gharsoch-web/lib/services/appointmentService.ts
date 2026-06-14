@@ -262,13 +262,21 @@ export const appointmentService = {
   }) {
     const client = await clientPromise
     const db = client.db(DB_NAME)
+    // property_id is OPTIONAL: warm/generic leads book a general office/site visit
+    // with no specific property attached. Only look it up when one was provided.
+    const hasProperty = Boolean(input.property_id && ObjectId.isValid(input.property_id))
     const [lead, property] = await Promise.all([
       db.collection('leads').findOne({ _id: new ObjectId(input.lead_id), is_deleted: { $ne: true } }),
-      db.collection('properties').findOne({ _id: new ObjectId(input.property_id), is_deleted: { $ne: true } }),
+      hasProperty
+        ? db.collection('properties').findOne({ _id: new ObjectId(input.property_id), is_deleted: { $ne: true } })
+        : Promise.resolve(null),
     ])
 
-    if (!lead || !property) {
-      throw new Error('Lead or property not found for manual booking.')
+    if (!lead) {
+      throw new Error('Lead not found for booking.')
+    }
+    if (hasProperty && !property) {
+      throw new Error('Property not found for booking.')
     }
 
     const collection = await getCollection()
@@ -320,8 +328,8 @@ export const appointmentService = {
       notes: input.notes || '',
       lead_name: lead.name || '',
       lead_phone: lead.phone || '',
-      property_title: property.title || '',
-      property_location: property.location || '',
+      property_title: property?.title || 'Office visit',
+      property_location: property?.location || '',
       created_at: now,
       updated_at: now,
       // G1: pass through new fields

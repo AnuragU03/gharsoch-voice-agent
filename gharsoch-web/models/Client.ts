@@ -23,6 +23,8 @@ export interface Client {
   min_carpet_sqft?: number;
   facing_pref?: string;
   area_reason?: string;
+  /** Existing warm relationship — routes to the generic warm re-engage agent. */
+  is_warm_lead?: boolean;
 
   // G7: Previous engagement fields (optional)
   last_visit_type?: 'site_visit' | 'office_walkin' | 'phone_enquiry' | 'online_form';

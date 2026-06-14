@@ -41,6 +41,8 @@ export async function createClientAction(formData: FormData) {
   const min_carpet_raw = String(formData.get('min_carpet_sqft') || '').trim();
   const facing_pref = String(formData.get('facing_pref') || '').trim();
   const area_reason = String(formData.get('area_reason') || '').trim();
+  // Warm contact = existing relationship → routes to the generic warm agent.
+  const is_warm_lead = String(formData.get('is_warm_lead') || '') === 'true';
 
   // G7: engagement fields
   const last_visit_type = formData.get('last_visit_type') as string | null;
@@ -66,6 +68,7 @@ export async function createClientAction(formData: FormData) {
     ...(min_carpet_raw && Number.isFinite(Number(min_carpet_raw)) ? { min_carpet_sqft: Number(min_carpet_raw) } : {}),
     ...(facing_pref ? { facing_pref } : {}),
     ...(area_reason ? { area_reason } : {}),
+    ...(is_warm_lead ? { is_warm_lead: true } : {}),
   };
 
   // G7: attach engagement fields if all 3 required fields present

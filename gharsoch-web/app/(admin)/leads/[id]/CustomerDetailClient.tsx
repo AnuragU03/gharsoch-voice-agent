@@ -74,7 +74,9 @@ export function CustomerDetailClient({
     }
     
     checkActiveCall()
-    const interval = setInterval(checkActiveCall, 5000)
+    // Poll fast so the in-app call console appears promptly once the room is ready
+    // (was 5s — felt laggy when answering a freshly-fired call).
+    const interval = setInterval(checkActiveCall, 2000)
     return () => clearInterval(interval)
   }, [lead._id, activeCallId])
 

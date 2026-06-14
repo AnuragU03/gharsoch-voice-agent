@@ -374,6 +374,11 @@ export function SettingsSection({ config }: { config: SystemConfig }) {
       description: 'Immediately initiate a voice call for leads scored "hot" by the matchmaker.',
     },
     {
+      key: 'auto_fire_warm_calls',
+      label: 'Auto-fire warm calls on creation',
+      description: 'When a warm contact or visit-history lead is created, place the re-engage call immediately. Off → the lead waits for the daily re-engage run or a manual Start Call.',
+    },
+    {
       key: 'reasoning_summaries_enabled',
       label: 'Reasoning summaries',
       description: 'Generate natural-language reasoning summaries for each agent run (adds ~1s per run).',

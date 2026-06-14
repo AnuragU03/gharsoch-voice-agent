@@ -296,13 +296,20 @@ export async function createLead(input: CreateLeadInput): Promise<CreateLeadResu
   const result = await leads.insertOne(leadDoc as any);
 
   // G7: visit-history leads belong to the re-engager (rules R3). Routed through
-  // the orchestrator's lead.created event — same behavior as the old direct
-  // checkAndFireReengage hook, but governed/logged in ONE place.
+  // the orchestrator's lead.created event. Gated by auto_fire_warm_calls so the
+  // immediate on-create call can be turned off (cron / manual Start Call instead).
   if (hasVisitHistory) {
-    import('@/lib/orchestrator')
-      .then(({ dispatchEvent }) =>
-        dispatchEvent({ type: 'lead.created', leadId: result.insertedId.toString(), hasVisitHistory: true })
-      )
+    import('@/lib/services/systemConfigService')
+      .then(({ getSystemConfig }) => getSystemConfig())
+      .then((cfg) => {
+        if (!cfg.auto_fire_warm_calls) {
+          console.log('[leadService.create] auto_fire_warm_calls off — re-engage lead queued for cron/manual')
+          return
+        }
+        return import('@/lib/orchestrator').then(({ dispatchEvent }) =>
+          dispatchEvent({ type: 'lead.created', leadId: result.insertedId.toString(), hasVisitHistory: true })
+        )
+      })
       .catch((err) => console.error('[leadService.create] lead.created dispatch failed:', err.message))
   }
 

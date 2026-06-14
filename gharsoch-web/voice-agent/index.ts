@@ -100,6 +100,20 @@ export default defineAgent({
   entry: async (ctx: JobContext) => {
     await ctx.connect()
 
+    // Warm the MongoDB connection NOW, before the conversation starts. Atlas can be
+    // slow to first-connect from a home ISP; without this, the first in-call tool
+    // (book_appointment / check_availability / save_conversation_summary) hits a cold
+    // connection and times out mid-call. Fire-and-forget — never blocks the greeting.
+    void (async () => {
+      try {
+        const { ensureDbConnected } = await import('@/lib/mongodb')
+        const ok = await ensureDbConnected()
+        console.log(`[voice-agent] DB warm-up ${ok ? 'ready' : 'FAILED (tools may time out — check Atlas Network Access)'}`)
+      } catch (err) {
+        console.warn('[voice-agent] DB warm-up threw:', (err as Error).message)
+      }
+    })()
+
     const roomName = ctx.room.name || ''
     if (!MANAGED_ROOM_PREFIXES.some((p) => roomName.startsWith(p))) {
       console.log(`[voice-agent] ignoring unmanaged room: ${roomName}`)
@@ -418,12 +432,18 @@ export default defineAgent({
       // Post-Call Reconciler: lead state machine + cross-agent memory. Awaited
       // INLINE (not via dispatchEvent's background fire) because the job process
       // exits right after shutdown — a backgrounded write would be killed mid-flight.
-      try {
-        const { reconcilePostCall } = await import('@/lib/orchestrator/postCall')
-        const result = await reconcilePostCall(roomName)
-        console.log('[voice-agent] post-call reconcile:', JSON.stringify(result))
-      } catch (err) {
-        console.error('[voice-agent] post-call reconcile failed:', (err as Error).message)
+      // Skip 'web-' rooms: that's the voice:test browser harness, which has no
+      // call record or lead to reconcile (avoids a misleading call_not_found log).
+      if (roomName.startsWith('web-')) {
+        console.log('[voice-agent] test harness room — skipping post-call reconcile')
+      } else {
+        try {
+          const { reconcilePostCall } = await import('@/lib/orchestrator/postCall')
+          const result = await reconcilePostCall(roomName)
+          console.log('[voice-agent] post-call reconcile:', JSON.stringify(result))
+        } catch (err) {
+          console.error('[voice-agent] post-call reconcile failed:', (err as Error).message)
+        }
       }
       console.log(`[voice-agent] call ended for ${customerPhone} — ${durationSeconds.toFixed(1)}s`)
     })

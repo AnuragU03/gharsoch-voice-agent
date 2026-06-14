@@ -120,10 +120,17 @@ export async function runClientLeadConverter(clientId: string): Promise<{ runId:
         console.log(`[clientLeadConverter] Matchmaker will skip for 4hrs due to reengage gate`)
       } else if (client.is_warm_lead) {
         // Warm relationship, no visit history → generic warm re-engage call, NOT
-        // cold matchmaker prospecting. Lazy import avoids a fleet import cycle.
+        // cold matchmaker prospecting. Gated by the auto_fire_warm_calls setting:
+        // when off, the lead waits for the daily re-engage cron / manual Start Call.
         try {
-          const { dispatchEvent } = await import('@/lib/orchestrator')
-          dispatchEvent({ type: 'lead.created', leadId: leadId.toString(), isWarm: true })
+          const { getSystemConfig } = await import('@/lib/services/systemConfigService')
+          const cfg = await getSystemConfig()
+          if (cfg.auto_fire_warm_calls) {
+            const { dispatchEvent } = await import('@/lib/orchestrator')
+            dispatchEvent({ type: 'lead.created', leadId: leadId.toString(), isWarm: true })
+          } else {
+            console.log('[clientLeadConverter] auto_fire_warm_calls off — warm lead queued for cron/manual')
+          }
         } catch (err) {
           console.error('[clientLeadConverter] warm lead.created dispatch failed:', (err as Error).message)
         }

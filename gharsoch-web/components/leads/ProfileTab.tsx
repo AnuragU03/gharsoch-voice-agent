@@ -47,6 +47,9 @@ export function ProfileTab({ lead, onUpdate }: ProfileTabProps) {
   })
   
   const [dncConfirmOpen, setDncConfirmOpen] = useState(false)
+  // Requirement spec is collapsed by default — irrelevant for warm leads and
+  // not needed at a glance. Click the header to expand and edit.
+  const [showSpec, setShowSpec] = useState(false)
   const isDnc = lead.dnd_status || lead.dnc_flag
 
   const handleSave = async () => {
@@ -142,7 +145,16 @@ export function ProfileTab({ lead, onUpdate }: ProfileTabProps) {
       {/* Requirement Spec — the anchor data the voice agent opens every call with
           (call-corpus: "2BHK above 700 carpet, Kanjurmarg East because relatives nearby") */}
       <div className="rounded-lg border p-5 space-y-5">
-        <div className="text-sm font-semibold">Requirement Spec <span className="text-xs font-normal text-muted-foreground">— used by the voice agent's memory anchor & pitch</span></div>
+        <button
+          type="button"
+          onClick={() => setShowSpec(!showSpec)}
+          className="flex w-full items-center gap-2 text-left text-sm font-semibold"
+        >
+          <span className="text-muted-foreground">{showSpec ? '▼' : '▶'}</span>
+          Requirement Spec <span className="text-xs font-normal text-muted-foreground">— used by the voice agent's memory anchor & pitch (optional)</span>
+        </button>
+        {showSpec && (
+        <>
         <div className="grid grid-cols-2 gap-x-8 gap-y-5">
           <div className="space-y-2">
             <Label>Purpose</Label>
@@ -187,6 +199,8 @@ export function ProfileTab({ lead, onUpdate }: ProfileTabProps) {
             onCheckedChange={(v) => setFormData(f => ({ ...f, vastu_required: v }))} />
           <Label className="font-normal">Vastu compliance required</Label>
         </div>
+        </>
+        )}
       </div>
 
       {/* Visit History & Objections — read-only context that feeds the re-engage call */}

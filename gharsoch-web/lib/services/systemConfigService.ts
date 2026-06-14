@@ -14,6 +14,7 @@ export type ConfigKey =
   | 'dnc_enforcement'
   | 'broker_availability'
   | 'generic_inventory'
+  | 'auto_fire_warm_calls'
 
 /**
  * The generic "new inventory" the warm-lead agent mentions on calls. There is NO
@@ -41,6 +42,9 @@ export type SystemConfig = {
   auto_call_hot_leads: boolean
   reasoning_summaries_enabled: boolean
   dnc_enforcement: boolean
+  /** Immediately place the warm/re-engage call when a warm or visit-history lead
+   *  is created. Off → the lead waits for the daily re-engage cron or a manual Start Call. */
+  auto_fire_warm_calls: boolean
   trai_window_start: string // "09:00"
   trai_window_end: string   // "21:00"
   data_retention_days: number
@@ -95,6 +99,7 @@ const DEFAULTS: SystemConfig = {
   auto_call_hot_leads: false,
   reasoning_summaries_enabled: true,
   dnc_enforcement: true,
+  auto_fire_warm_calls: true,
   trai_window_start: '09:00',
   trai_window_end: '21:00',
   data_retention_days: 90,

@@ -91,6 +91,9 @@ export function NewPropertyModal({
   const [form, setForm] = useState<PropertyFormState>(buildInitialState(resolvedInitial, entityId))
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
+  // Voice-agent pitch fields are collapsed by default — a broker adding a listing
+  // shouldn't have to fill carpet/floor/facing/close-band up front. Optional.
+  const [showPitch, setShowPitch] = useState(false)
   const MatchmakerIcon = getAgentVisual('matchmaker').icon
   const isEditMode = Boolean(entityId || resolvedInitial?._id)
 
@@ -98,6 +101,7 @@ export function NewPropertyModal({
     if (open) {
       setForm(buildInitialState(resolvedInitial, entityId))
       setError('')
+      setShowPitch(false)
     }
   }, [entityId, open, resolvedInitial])
 
@@ -254,7 +258,19 @@ export function NewPropertyModal({
                 </div>
               </div>
 
-              {/* Voice-agent pitch fields — what the agent quotes on calls (call-corpus) */}
+              {/* Voice-agent pitch fields — what the agent quotes on calls (call-corpus). Collapsed by default. */}
+              <div style={{ borderTop: '1px solid var(--hairline)', paddingTop: 12, marginTop: 4 }}>
+                <button
+                  type="button"
+                  onClick={() => setShowPitch(!showPitch)}
+                  className="flex items-center gap-2 text-sm text-ink-2 hover:text-ink transition-colors"
+                  style={{ background: 'transparent', border: 'none', cursor: 'pointer', padding: 0 }}
+                >
+                  {showPitch ? '▼' : '▶'} Voice-agent pitch details (optional)
+                </button>
+              </div>
+              {showPitch && (
+              <>
               <div className="field-row">
                 <div className="field">
                   <label>Carpet Area (sq ft)</label>
@@ -319,6 +335,8 @@ export function NewPropertyModal({
                     onChange={(e) => setForm((c) => ({ ...c, seller_urgency: e.target.value }))} placeholder="sellers pressed for time" />
                 </div>
               </div>
+              </>
+              )}
 
               <div className="field">
                 <label>Amenities</label>

@@ -22,7 +22,14 @@ const options: Record<string, any> = {
   tlsAllowInvalidHostnames: true,
   // Connection pool settings for dev
   maxPoolSize: 10,
-  serverSelectionTimeoutMS: 10000,
+  // Atlas can be slow/flaky to first-connect from a home ISP. 10s was too tight —
+  // a cold connection made every in-call DB tool (book_appointment, check_availability,
+  // save_conversation_summary, log_call_outcome) time out mid-call. Give it real headroom.
+  serverSelectionTimeoutMS: 30000,
+  connectTimeoutMS: 30000,
+  socketTimeoutMS: 45000,
+  retryReads: true,
+  retryWrites: true,
 }
 
 let client: MongoClient
@@ -82,4 +89,24 @@ export async function getDb(): Promise<Db> {
 export async function getCollection<T extends Document = Document>(collectionName: string): Promise<Collection<T>> {
   const db = await getDb()
   return db.collection<T>(collectionName)
+}
+
+/**
+ * Eagerly establish (and verify) the DB connection, retrying a few times.
+ * Called at the START of a voice call so the connection is hot BEFORE any
+ * in-call tool runs — otherwise the first tool hits a cold Atlas connection
+ * and times out mid-conversation. Best-effort: never throws.
+ */
+export async function ensureDbConnected(retries = 3): Promise<boolean> {
+  for (let attempt = 1; attempt <= retries; attempt++) {
+    try {
+      const db = await getDb()
+      await db.command({ ping: 1 })
+      return true
+    } catch (err) {
+      console.warn(`[mongodb] warm-up attempt ${attempt}/${retries} failed:`, (err as Error)?.message)
+      if (attempt < retries) await new Promise((r) => setTimeout(r, 1500))
+    }
+  }
+  return false
 }

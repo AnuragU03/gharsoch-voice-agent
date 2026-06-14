@@ -131,10 +131,11 @@ async function bookAppointment(payload: VoiceToolPayload) {
   const { broker_id, lead_id, lead, call_doc_id, call } = await resolveVoiceCallContext(payload.voiceCallId, payload.metadata)
   if (!lead_id || !lead) throw new Error('Could not resolve lead context to book appointment.')
 
-  let propertyId = payload.args.property_id || payload.args.propertyId || payload.metadata.matched_property_id || call?.matched_property_id || lead.matched_property_id
-  if (!propertyId || !ObjectId.isValid(String(propertyId))) {
-    throw new Error('Missing valid property_id for appointment booking.')
-  }
+  const propertyId = payload.args.property_id || payload.args.propertyId || payload.metadata.matched_property_id || call?.matched_property_id || lead.matched_property_id
+  // Warm/generic leads have NO specific property — the visit is a general office/
+  // site visit. Only attach a property when we actually have a valid one; otherwise
+  // book the visit without it instead of failing the whole booking.
+  const validPropertyId = propertyId && ObjectId.isValid(String(propertyId)) ? String(propertyId) : ''
 
   const scheduledAt = parseDateTime(payload.args)
   if (!scheduledAt) {
@@ -143,7 +144,7 @@ async function bookAppointment(payload: VoiceToolPayload) {
 
   const appointment = await appointmentService.create({
     lead_id,
-    property_id: String(propertyId),
+    property_id: validPropertyId,
     scheduled_at: scheduledAt.toISOString(),
     status: 'scheduled',
     notes: payload.args.notes || payload.args.slot_chosen || '',

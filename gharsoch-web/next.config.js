@@ -28,6 +28,8 @@ const nextConfig = {
 
   // Enable experimental features for faster dev
   experimental: {
+    // Enable instrumentation.ts startup hook
+    instrumentationHook: true,
     // Optimize package imports for faster builds
     optimizePackageImports: [
       'lucide-react',

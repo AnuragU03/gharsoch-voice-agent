@@ -264,13 +264,12 @@ export default defineAgent({
     })
 
     sessionRef = session
-    await session.start({ agent, room: ctx.room })
 
     // WebRTC test transport: the "customer" is a human clicking a browser link,
-    // so wait for them to actually join before greeting (up to 4 min), instead
+    // so wait for them to actually join before starting the session, instead
     // of talking to an empty room like the SIP path (where the callee is already
     // bridged in when the agent joins).
-    const isWebrtc = String(metadata.transport || '').toLowerCase() === 'webrtc'
+    const isWebrtc = String(metadata.transport || '').toLowerCase() === 'webrtc' || roomName.startsWith('web-')
     if (isWebrtc) {
       console.log(`[voice-agent] webrtc room — waiting for the customer to join ${roomName}…`)
       const waitStart = Date.now()
@@ -283,9 +282,31 @@ export default defineAgent({
         hangup(0)
         return
       }
-      console.log('[voice-agent] customer joined — greeting')
-      await sleep(1000) // give their audio track a beat to publish
+      console.log('[voice-agent] customer joined — waiting for audio track…')
+
+      // Wait until the customer actually publishes their microphone track (up to 30s).
+      // The participant object appears first; the audio track is published shortly after
+      // the browser grants mic permission. Starting the session before the track is
+      // subscribed causes the STT/VAD pipeline to miss all customer speech.
+      const trackWaitStart = Date.now()
+      let trackReady = false
+      while (!trackReady && Date.now() - trackWaitStart < 30_000) {
+        if (disconnecting) return
+        const participants = Array.from((ctx.room.remoteParticipants as Map<string, any>).values())
+        for (const p of participants) {
+          const tracks = p.trackPublications
+          if (tracks && (tracks instanceof Map ? tracks.size > 0 : Object.keys(tracks).length > 0)) {
+            trackReady = true
+            break
+          }
+        }
+        if (!trackReady) await sleep(500)
+      }
+      console.log(`[voice-agent] audio track ${trackReady ? 'ready' : 'timed out — proceeding anyway'} — greeting`)
+      await sleep(500) // small buffer after track ready before starting session
     }
+
+    await session.start({ agent, room: ctx.room })
 
     const callStart = Date.now()
     await markCallActive(roomName)

@@ -14,7 +14,7 @@ import { z } from 'zod'
 import { dispatchVoiceTool } from '@/lib/voice/toolRouter'
 import type { SarvamSTT } from './sarvam/stt'
 import type { SarvamTTS } from './sarvam/tts'
-import { VALID_OUTCOMES } from './constants'
+import { CLOSING_REMARKS, GOODBYE_TEXTS, VALID_OUTCOMES } from './constants'
 
 export interface ToolDeps {
   voiceCallId: string
@@ -223,6 +223,45 @@ export function buildTools(deps: ToolDeps): llm.ToolContext {
       },
     }),
 
+    initiate_closing: llm.tool({
+      description:
+        'Call this when the main objective is done (appointment booked, callback set, customer decided) ' +
+        'AND you are ready to close the conversation. This triggers the 3-step closing ritual: ' +
+        '1) check if they need anything else, 2) outcome-specific warm remark, 3) goodbye → tools. ' +
+        'ALWAYS call this before save_conversation_summary and log_call_outcome. ' +
+        'Do NOT call this before the customer has spoken or mid-conversation.',
+      parameters: z.object({
+        outcome_so_far: z.enum(VALID_OUTCOMES as unknown as [string, ...string[]]).describe(
+          'The outcome of this call so far, used to pick the right closing remark.'
+        ),
+        language: z.string().nullish().describe('Current language code, e.g. hi-IN, en-IN, mr-IN'),
+      }),
+      execute: async (args) => {
+        const lang = (args.language || deps.tts.currentLanguage || 'hi-IN') as string
+        const langKey = (['hi-IN', 'mr-IN', 'en-IN', 'hi-EN'].includes(lang) ? lang : 'hi-IN') as string
+
+        // Pick outcome-specific remark, fallback to default
+        const remarkMap = CLOSING_REMARKS[args.outcome_so_far] || CLOSING_REMARKS['default']!
+        const remark = remarkMap[langKey] || remarkMap['hi-IN']!
+
+        // Pick goodbye line
+        const goodbye = GOODBYE_TEXTS[langKey] || GOODBYE_TEXTS['hi-IN']!
+
+        return (
+          `CLOSING RITUAL — follow these steps exactly, in order:\n` +
+          `STEP 1 — Say this check-in line aloud and WAIT for the customer's response:\n` +
+          `  ${langKey === 'en-IN' ? 'Is there anything else I can help you with?' : 'और कोई सवाल था जी? कुछ और पूछना था?'}\n` +
+          `  If they have a question, answer it, then come back to Step 2.\n\n` +
+          `STEP 2 — Say this closing remark aloud:\n` +
+          `  "${remark}"\n\n` +
+          `STEP 3 — Say this goodbye line aloud:\n` +
+          `  "${goodbye}"\n\n` +
+          `STEP 4 — Call tools in this exact order: save_conversation_summary → log_call_outcome → end_call.\n` +
+          `Do NOT say anything after end_call.`
+        )
+      },
+    }),
+
     save_conversation_summary: llm.tool({
       description:
         'Save a summary of this conversation for future calls. Call BEFORE log_call_outcome to capture key details.',
@@ -241,16 +280,23 @@ export function buildTools(deps: ToolDeps): llm.ToolContext {
     log_call_outcome: llm.tool({
       description:
         'Log the final call outcome. You MUST call this before saying goodbye. ' +
-        `Outcome must be one of: ${VALID_OUTCOMES.join(', ')}.`,
+        `Outcome must be one of: ${VALID_OUTCOMES.join(', ')}. ` +
+        'IMPORTANT: Always call initiate_closing BEFORE this tool to ensure proper conversation closure.',
       parameters: z.object({
         outcome: z.enum(VALID_OUTCOMES as unknown as [string, ...string[]]),
         notes: z.string().nullish().describe('Brief conversation summary'),
       }),
       execute: async (args) => {
         const result = await callBusinessTool(deps, 'log_call_outcome', args)
+        const lang = deps.tts.currentLanguage || 'hi-IN'
+        const langKey = (['hi-IN', 'mr-IN', 'en-IN', 'hi-EN'].includes(lang) ? lang : 'hi-IN') as string
+        const goodbye = GOODBYE_TEXTS[langKey] || GOODBYE_TEXTS['hi-IN']!
         // Deterministic termination — never rely on the LLM also calling end_call.
         deps.hangup(args.outcome === 'dnc_requested' ? 4 : 8)
-        return result
+        return (
+          result +
+          ` Outcome logged. Now say this final goodbye aloud: "${goodbye}" — then immediately call end_call.`
+        )
       },
     }),
 

@@ -181,7 +181,7 @@ export function AppointmentRow({
               {!isLocked && onReschedule && (
                 <MenuItem
                   icon={<CalendarClock size={14} />}
-                  label="Reschedule"
+                  label="Edit / Reschedule"
                   color="var(--ink, #1a1a1a)"
                   onClick={() => { setMenuOpen(false); onReschedule() }}
                 />

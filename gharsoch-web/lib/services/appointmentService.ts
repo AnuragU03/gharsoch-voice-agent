@@ -101,7 +101,6 @@ async function listAllAppointments() {
   const collection = await getCollection()
   return (await collection.find({
     lead_id: { $exists: true, $nin: ['', null] },
-    property_id: { $exists: true, $nin: ['', null] },
     is_deleted: { $ne: true },
   } as any).toArray()).sort(byScheduledAtAscending)
 }
@@ -123,10 +122,16 @@ export const appointmentService = {
     return appointments
       .filter((appointment) => {
         const key = getIstDateKey(appointment.scheduled_at)
+        // Include from tomorrow onwards (today is shown in listToday)
         return key > todayKey
       })
       .slice(0, Math.max(days * 12, 50))
       .map(serializeAppointment)
+  },
+
+  async listAll(): Promise<SerializedAppointment[]> {
+    const appointments = await listAllAppointments()
+    return appointments.map(serializeAppointment)
   },
 
   async get(id: string): Promise<AppointmentDetail | null> {

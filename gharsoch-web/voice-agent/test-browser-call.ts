@@ -40,6 +40,7 @@ async function main() {
     call_purpose: callType,
     agent_name: 'GharSoch Voice (browser test)',
     agent_id: 'gharsoch_voice_runtime',
+    transport: 'webrtc',
     current_datetime_iso: new Date().toISOString(),
   }
 

@@ -22,9 +22,10 @@ async function getSelectables() {
 }
 
 export default async function AppointmentsPage() {
-  const [todayAppts, upcomingAppts, strip, selectables] = await Promise.all([
+  const [todayAppts, upcomingAppts, allAppts, strip, selectables] = await Promise.all([
     appointmentService.listToday(),
     appointmentService.listUpcoming(7),
+    appointmentService.listAll(),
     appointmentService.getStripData(),
     getSelectables(),
   ])
@@ -33,6 +34,7 @@ export default async function AppointmentsPage() {
     <AppointmentsSection
       todayAppts={todayAppts}
       upcomingAppts={upcomingAppts}
+      allAppts={allAppts}
       leads={selectables.leads}
       properties={selectables.properties}
       strip={strip}

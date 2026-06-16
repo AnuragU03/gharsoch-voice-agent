@@ -279,9 +279,10 @@ export function buildTools(deps: ToolDeps): llm.ToolContext {
 
     log_call_outcome: llm.tool({
       description:
-        'Log the final call outcome. You MUST call this before saying goodbye. ' +
+        'Log the final call outcome. Call this AFTER you have said your closing remarks and goodbye. ' +
         `Outcome must be one of: ${VALID_OUTCOMES.join(', ')}. ` +
-        'IMPORTANT: Always call initiate_closing BEFORE this tool to ensure proper conversation closure.',
+        'IMPORTANT: After this tool returns, say your final goodbye line aloud, THEN call end_call. ' +
+        'Do NOT rush — let the customer hear your full goodbye before the call disconnects.',
       parameters: z.object({
         outcome: z.enum(VALID_OUTCOMES as unknown as [string, ...string[]]),
         notes: z.string().nullish().describe('Brief conversation summary'),
@@ -291,24 +292,28 @@ export function buildTools(deps: ToolDeps): llm.ToolContext {
         const lang = deps.tts.currentLanguage || 'hi-IN'
         const langKey = (['hi-IN', 'mr-IN', 'en-IN', 'hi-EN'].includes(lang) ? lang : 'hi-IN') as string
         const goodbye = GOODBYE_TEXTS[langKey] || GOODBYE_TEXTS['hi-IN']!
-        // Deterministic termination — never rely on the LLM also calling end_call.
-        deps.hangup(args.outcome === 'dnc_requested' ? 4 : 8)
+        // Do NOT call hangup here — let the LLM speak the goodbye first,
+        // then call end_call which triggers the graceful disconnect.
         return (
           result +
-          ` Outcome logged. Now say this final goodbye aloud: "${goodbye}" — then immediately call end_call.`
+          ` Outcome logged successfully. Now say this goodbye aloud to the customer: "${goodbye}" — ` +
+          `wait for them to respond or stay silent for 2 seconds, then call end_call.`
         )
       },
     }),
 
     end_call: llm.tool({
       description:
-        'Gracefully end and disconnect the call AFTER saying your final goodbye and AFTER log_call_outcome. ' +
-        'Do not say anything after calling this.',
+        'Gracefully end and disconnect the call AFTER you have spoken your final goodbye aloud ' +
+        'and AFTER log_call_outcome. The call will stay connected for a few more seconds so ' +
+        'the customer hears your complete goodbye. Do not say anything after calling this.',
       parameters: z.object({ reason: z.string().describe('e.g. appointment booked, customer said bye') }),
       execute: async (args) => {
         console.log(`[voice-agent] end_call: ${args.reason}`)
-        deps.hangup(4)
-        return 'Call disconnecting.'
+        // Give 15 seconds — the hangup function will wait for TTS playout
+        // before actually disconnecting, so the customer hears the full goodbye.
+        deps.hangup(15)
+        return 'Call will disconnect after your goodbye finishes playing. Do not speak further.'
       },
     }),
 

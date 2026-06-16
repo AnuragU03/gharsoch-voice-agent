@@ -7,6 +7,15 @@
  * zero HTTP hops. Field shapes mirror app/api/voice/events/route.ts exactly.
  */
 import { getCollection } from '@/lib/mongodb'
+import { writeFileSync, mkdirSync, existsSync } from 'node:fs'
+import { join } from 'node:path'
+
+const TRANSCRIPTIONS_DIR = join(process.cwd(), 'data', 'call_transcriptions')
+
+// Ensure directory exists at module load
+if (!existsSync(TRANSCRIPTIONS_DIR)) {
+  mkdirSync(TRANSCRIPTIONS_DIR, { recursive: true })
+}
 
 function identityFilter(identity: string) {
   return {
@@ -77,6 +86,14 @@ export async function finalizeCall(roomName: string, durationSeconds: number): P
   } catch (err) {
     console.error('[callLog] finalizeCall failed:', (err as Error).message)
   }
+
+  // Emit call completion event for sequential call queue
+  try {
+    const { callEventBus } = await import('@/lib/callEvents')
+    callEventBus.emit('call:completed', { roomName, voiceCallId: roomName, durationSeconds })
+  } catch {
+    // Event emission is best-effort — never break the call teardown
+  }
 }
 
 /**
@@ -106,5 +123,54 @@ export async function getCustomerMemory(customerPhone: string): Promise<string> 
   } catch (err) {
     console.error('[callLog] getCustomerMemory failed:', (err as Error).message)
     return ''
+  }
+}
+
+/**
+ * Save the full conversation transcript to a local text file.
+ * Fetches the transcript from the call record in MongoDB and writes it to:
+ *   data/call_transcriptions/{roomName}_{timestamp}.txt
+ *
+ * Returns the file path, or null if no transcript was found.
+ */
+export async function saveTranscriptToFile(roomName: string, customerName?: string, customerPhone?: string): Promise<string | null> {
+  try {
+    const calls = await getCollection('calls')
+    const callDoc = await calls.findOne(identityFilter(roomName), {
+      projection: { transcript: 1, call_outcome: 1, call_summary: 1, lead_name: 1, lead_phone: 1, created_at: 1, duration: 1 },
+    })
+
+    if (!callDoc || !callDoc.transcript) {
+      console.log('[callLog] no transcript to save for', roomName)
+      return null
+    }
+
+    // Build a formatted transcript file
+    const header = [
+      `=== GharSoch Call Transcript ===`,
+      `Room: ${roomName}`,
+      `Customer: ${customerName || callDoc.lead_name || 'Unknown'} (${customerPhone || callDoc.lead_phone || ''})`,
+      `Date: ${(callDoc.created_at || new Date()).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}`,
+      `Duration: ${callDoc.duration ? `${Math.floor(callDoc.duration / 60)}m ${callDoc.duration % 60}s` : 'unknown'}`,
+      `Outcome: ${callDoc.call_outcome || 'pending'}`,
+      callDoc.call_summary ? `Summary: ${callDoc.call_summary}` : '',
+      `${'='.repeat(40)}`,
+      '',
+    ].filter(Boolean).join('\n')
+
+    const content = header + callDoc.transcript
+
+    // Generate filename
+    const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
+    const safeName = roomName.replace(/[^a-zA-Z0-9_-]/g, '_')
+    const filename = `${safeName}_${ts}.txt`
+    const filepath = join(TRANSCRIPTIONS_DIR, filename)
+
+    writeFileSync(filepath, content, 'utf8')
+    console.log(`[callLog] transcript saved: ${filepath} (${callDoc.transcript.split('\n').length} lines)`)
+    return filepath
+  } catch (err) {
+    console.error('[callLog] saveTranscriptToFile failed:', (err as Error).message)
+    return null
   }
 }

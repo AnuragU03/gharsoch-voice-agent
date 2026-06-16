@@ -2,16 +2,55 @@
  * lib/demo/autoCall.ts
  *
  * Called once at server startup via instrumentation.ts.
- * Seeds two warm demo leads and triggers re-engage voice calls for each.
- * Works directly against MongoDB + voiceRuntime (no HTTP self-call).
  *
- * Idempotent — safe to call multiple times; guarded by an in-process flag
- * and by the is_demo marker on the lead documents.
+ * Flow:
+ *  1. Delete ALL existing leads (clean slate for demo)
+ *  2. Seed fresh warm demo leads from DB property inventory
+ *  3. Trigger sequential re-engage voice calls (next call starts only after previous completes)
+ *
+ * The voice agent books appointments and updates call status — the Appointments
+ * section reflects whatever the customer agreed to automatically.
  */
 import { getCollection } from '@/lib/mongodb'
 import { triggerReengageCall } from '@/lib/voiceRuntime'
+import { callEventBus } from '@/lib/callEvents'
+import type { CallCompletedEvent } from '@/lib/callEvents'
 
 let alreadyRan = false
+
+/**
+ * Wait for the voice agent to signal call completion via the event bus.
+ * Falls back to a timeout if the event never fires.
+ */
+function waitForCallCompletion(voiceCallId: string, maxWaitMs = 10 * 60 * 1000): Promise<void> {
+  return new Promise((resolve) => {
+    let resolved = false
+
+    const onCompleted = (ev: CallCompletedEvent) => {
+      if (ev.voiceCallId === voiceCallId || ev.roomName === voiceCallId) {
+        cleanup()
+        resolve()
+      }
+    }
+
+    const timer = setTimeout(() => {
+      if (!resolved) {
+        console.warn(`[startup] call ${voiceCallId} — event not received within ${maxWaitMs / 1000}s, proceeding`)
+        cleanup()
+        resolve()
+      }
+    }, maxWaitMs)
+
+    function cleanup() {
+      if (resolved) return
+      resolved = true
+      clearTimeout(timer)
+      callEventBus.off('call:completed', onCompleted)
+    }
+
+    callEventBus.on('call:completed', onCompleted)
+  })
+}
 
 export async function runDemoAutoCall(): Promise<void> {
   if (alreadyRan) {
@@ -28,11 +67,25 @@ export async function runDemoAutoCall(): Promise<void> {
     return
   }
 
+  if (!process.env.LIVEKIT_URL || !process.env.LIVEKIT_API_KEY) {
+    console.warn('[startup] LIVEKIT_URL/LIVEKIT_API_KEY not set — skipping demo auto-call (voice disabled).')
+    return
+  }
+
+  if (!process.env.DATABASE_URL) {
+    console.warn('[startup] DATABASE_URL not set — skipping demo auto-call.')
+    return
+  }
+
   try {
     const leads = await getCollection('leads')
     const properties = await getCollection('properties')
 
-    // Find anchor properties by locality
+    // ── Step 1: Delete ALL existing leads (clean slate) ───────────────────
+    const deleteResult = await leads.deleteMany({})
+    console.log(`[startup] ✓ deleted all existing leads (${deleteResult.deletedCount} removed)`)
+
+    // ── Step 2: Seed fresh demo warm leads ────────────────────────────────
     const powaiProp: any = await properties.findOne({
       location: { $regex: 'powai', $options: 'i' },
       status: 'available',
@@ -81,7 +134,6 @@ export async function runDemoAutoCall(): Promise<void> {
       },
     ]
 
-    // ── Upsert demo leads ─────────────────────────────────────────────────
     const leadIds: string[] = []
     for (const demo of DEMO_LEADS) {
       const leadDoc = {
@@ -123,23 +175,17 @@ export async function runDemoAutoCall(): Promise<void> {
         last_contacted_at: demo.last_visit_date,
         next_follow_up_date: new Date(now.getTime() - 60 * 60 * 1000),
         last_reengage_attempted_at: null,
+        created_at: now,
         updated_at: now,
       }
 
-      const existing: any = await leads.findOne({ phone: demo.phone })
-      let leadId: string
-      if (existing) {
-        await leads.updateOne({ phone: demo.phone }, { $set: leadDoc })
-        leadId = String(existing._id)
-      } else {
-        const r = await leads.insertOne({ ...leadDoc, created_at: now })
-        leadId = String(r.insertedId)
-      }
+      const r = await leads.insertOne(leadDoc)
+      const leadId = String(r.insertedId)
       leadIds.push(leadId)
-      console.log(`[startup] ✓ demo lead upserted: ${demo.name} (${demo.builder_interest})`)
+      console.log(`[startup] ✓ seeded lead: ${demo.name} (${demo.phone}) — ${demo.builder_interest}`)
     }
 
-    // ── Trigger re-engage voice calls ─────────────────────────────────────
+    // ── Step 3: Trigger sequential voice calls ────────────────────────────
     const callsCollection = await getCollection('calls')
 
     for (let i = 0; i < DEMO_LEADS.length; i++) {
@@ -185,20 +231,23 @@ export async function runDemoAutoCall(): Promise<void> {
             `[startup] ✓ call triggered: ${demo.name} → room: ${result.roomName}` +
             (result.joinUrl ? `\n  Join (webrtc): ${result.joinUrl}` : '')
           )
+
+          // Wait for this call to complete before starting the next one
+          if (i < DEMO_LEADS.length - 1) {
+            console.log(`[startup] ⏳ waiting for call to ${demo.name} to complete…`)
+            await waitForCallCompletion(result.voiceCallId)
+            console.log(`[startup] ✓ call to ${demo.name} completed — starting next.`)
+            await new Promise((r) => setTimeout(r, 2000))
+          }
         } else {
           console.warn(`[startup] ✗ call failed for ${demo.name}: ${result.error}`)
         }
       } catch (callErr: any) {
         console.warn(`[startup] ✗ call threw for ${demo.name}: ${callErr.message}`)
       }
-
-      // Stagger calls to avoid simultaneous LiveKit room creation
-      if (i < DEMO_LEADS.length - 1) {
-        await new Promise((r) => setTimeout(r, 3000))
-      }
     }
 
-    console.log('[startup] Demo auto-call complete.')
+    console.log('[startup] ✓ Demo auto-call complete. All leads called sequentially.')
   } catch (err: any) {
     console.warn('[startup] Demo auto-call DB error:', err.message)
   }

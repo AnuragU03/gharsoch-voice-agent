@@ -4,6 +4,8 @@ import { useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ClientRow } from '@/components/ClientRow';
 import { NewClientModal } from '@/components/modals/NewClientModal';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { Trash2 } from 'lucide-react';
 import type { SerializedClient } from '@/lib/services/clientService';
 import { useUserRole } from '@/lib/auth/useUserRole';
 

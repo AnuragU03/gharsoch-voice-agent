@@ -22,12 +22,11 @@ const options: Record<string, any> = {
   tlsAllowInvalidHostnames: true,
   // Connection pool settings for dev
   maxPoolSize: 10,
-  // Atlas can be slow/flaky to first-connect from a home ISP. 10s was too tight —
-  // a cold connection made every in-call DB tool (book_appointment, check_availability,
-  // save_conversation_summary, log_call_outcome) time out mid-call. Give it real headroom.
-  serverSelectionTimeoutMS: 30000,
-  connectTimeoutMS: 30000,
-  socketTimeoutMS: 45000,
+  // Reduced timeouts for faster page loads in dev. Atlas from India is slow
+  // but 10s is enough for the free tier to connect — 30s made pages hang.
+  serverSelectionTimeoutMS: 10000,
+  connectTimeoutMS: 10000,
+  socketTimeoutMS: 20000,
   retryReads: true,
   retryWrites: true,
 }

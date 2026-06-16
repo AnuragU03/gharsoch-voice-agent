@@ -26,10 +26,38 @@ const nextConfig = {
     unoptimized: true,
   },
 
+  // Prevent mongodb (and other Node.js-only packages) from being bundled
+  // into edge/client bundles where 'crypto' and other builtins don't exist.
+  // serverExternalPackages moved into experimental below for Next.js 14 compat.
+
+  webpack: (config, { isServer }) => {
+    if (!isServer) {
+      // Client-side: stub out Node.js built-ins that mongodb references
+      config.resolve.fallback = {
+        ...config.resolve.fallback,
+        crypto: false,
+        dns: false,
+        net: false,
+        tls: false,
+        fs: false,
+        os: false,
+        path: false,
+        stream: false,
+        zlib: false,
+        http: false,
+        https: false,
+        child_process: false,
+      }
+    }
+    return config
+  },
+
   // Enable experimental features for faster dev
   experimental: {
     // Enable instrumentation.ts startup hook
     instrumentationHook: true,
+    // Keep mongodb and related Node.js-only packages out of edge bundles
+    serverComponentsExternalPackages: ['mongodb', 'livekit-server-sdk', 'socks'],
     // Optimize package imports for faster builds
     optimizePackageImports: [
       'lucide-react',

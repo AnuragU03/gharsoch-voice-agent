@@ -24,6 +24,7 @@ export function LeadsWorkspace({ allLeads, initialColumns, stats }: Props) {
   const router = useRouter()
   const searchParams = useSearchParams()
   const [view, setView] = useLeadsViewPreference()
+  const [showAllLeads, setShowAllLeads] = useState(false)
 
   // Parse search + filters from URL
   const search = searchParams.get('q') ?? ''
@@ -104,6 +105,21 @@ export function LeadsWorkspace({ allLeads, initialColumns, stats }: Props) {
   const filteredLeads = useMemo(() => {
     let result = allLeads
 
+    // Callable view: only cold leads + due follow-ups (what the agent will dial).
+    // "Show All" reveals the full CRM book (contacted, booked, dnd, etc.)
+    if (!showAllLeads) {
+      const now = Date.now()
+      result = result.filter((l) => {
+        if (l.dnd_status) return false
+        if (l.status === 'cold') return true
+        if (l.status === 'follow_up') {
+          const due = l.next_follow_up_date ? new Date(l.next_follow_up_date).getTime() : 0
+          return due <= now
+        }
+        return false
+      })
+    }
+
     // Status filter
     if (filters.status.length) {
       result = result.filter((l) => filters.status.includes(l.status))
@@ -140,7 +156,7 @@ export function LeadsWorkspace({ allLeads, initialColumns, stats }: Props) {
     }
 
     return result
-  }, [allLeads, filters, search])
+  }, [allLeads, filters, search, showAllLeads])
 
   // Selected lead for details sheet
   const [selectedLead, setSelectedLead] = useState<SerializedLead | null>(null)
@@ -155,6 +171,7 @@ export function LeadsWorkspace({ allLeads, initialColumns, stats }: Props) {
   const [isCalling, setIsCalling] = useState(false)
   const [leadsLoaded, setLeadsLoaded] = useState(allLeads.length > 0)
   const [callStatus, setCallStatus] = useState<any>(null)
+  const [pollTimer, setPollTimer] = useState<NodeJS.Timeout | null>(null)
 
   const someSelected = selected.size > 0
 
@@ -232,6 +249,7 @@ export function LeadsWorkspace({ allLeads, initialColumns, stats }: Props) {
       if (data.ok) {
         toast.success(`Loaded ${data.seeded} warm leads from database.`)
         setLeadsLoaded(true)
+        setCallStatus(null)
         window.location.reload()
       } else {
         toast.error(data.error || 'Failed to load leads.')
@@ -251,20 +269,31 @@ export function LeadsWorkspace({ allLeads, initialColumns, stats }: Props) {
       const data = await res.json()
       if (data.ok) {
         toast.success(`Started calling ${data.totalLeads} lead(s) sequentially.`)
-        setCallStatus(data)
-        // Poll for status updates
-        const pollInterval = setInterval(async () => {
+        // Start polling for status — only declare "done" when:
+        //   1. active is false (background loop finished)
+        //   2. completedLeads.length === totalLeads (all calls ran, not just first)
+        //   3. totalLeads > 0 (guards against the initial false-negative before any call starts)
+        const expectedTotal = data.totalLeads as number
+        const interval = setInterval(async () => {
           try {
             const statusRes = await fetch('/api/demo/start-calls')
             const status = await statusRes.json()
             setCallStatus(status)
-            if (!status.active) {
-              clearInterval(pollInterval)
+            const allDone =
+              !status.active &&
+              status.totalLeads > 0 &&
+              status.completedLeads?.length >= status.totalLeads
+            if (allDone) {
+              clearInterval(interval)
               setIsCalling(false)
-              toast.success('All calls completed! Check Appointments for updates.')
+              toast.success(`All ${expectedTotal} call(s) completed! Check Appointments for booked visits.`)
             }
           } catch { /* ignore */ }
-        }, 5000)
+        }, 4000)
+        setPollTimer(interval)
+        // Fetch initial status
+        const initStatus = await fetch('/api/demo/start-calls').then(r => r.json())
+        setCallStatus(initStatus)
       } else {
         toast.error(data.error || 'Failed to start calls.')
         setIsCalling(false)
@@ -297,18 +326,16 @@ export function LeadsWorkspace({ allLeads, initialColumns, stats }: Props) {
             {isLoadingLeads ? 'Loading…' : 'Load Leads'}
           </button>
 
-          {/* Start Calling button — only shown when leads are loaded */}
-          {leadsLoaded && (
-            <button
-              type="button"
-              className="inline-flex items-center gap-1.5 rounded-md bg-green-600 px-3 py-1.5 text-xs font-medium text-white shadow hover:bg-green-700 transition disabled:opacity-50"
-              onClick={handleStartCalling}
-              disabled={isCalling}
-            >
-              <PhoneCall size={13} />
-              {isCalling ? 'Calling…' : 'Start Calling'}
-            </button>
-          )}
+          {/* Start Calling button */}
+          <button
+            type="button"
+            className="inline-flex items-center gap-1.5 rounded-md bg-green-600 px-3 py-1.5 text-xs font-medium text-white shadow hover:bg-green-700 transition disabled:opacity-50"
+            onClick={handleStartCalling}
+            disabled={isCalling}
+          >
+            <PhoneCall size={13} />
+            {isCalling ? 'Calling…' : 'Start Calling'}
+          </button>
 
           {someSelected && (
             <button
@@ -330,24 +357,34 @@ export function LeadsWorkspace({ allLeads, initialColumns, stats }: Props) {
             {filteredLeads.length} {filteredLeads.length === 1 ? 'lead' : 'leads'}
             {filteredLeads.length !== allLeads.length && ` of ${allLeads.length}`}
           </span>
+          <button
+            type="button"
+            className={`inline-flex items-center gap-1 rounded-md px-3 py-1.5 text-xs font-medium transition ${showAllLeads ? 'bg-ink text-white' : 'border border-hairline text-ink-2 hover:bg-surface-2'}`}
+            onClick={() => setShowAllLeads((v) => !v)}
+            title={showAllLeads ? 'Showing all leads' : 'Showing callable leads only'}
+          >
+            {showAllLeads ? 'Showing: All' : 'Showing: Callable'}
+          </button>
           <LeadsViewToggle value={view} onChange={setView} />
         </div>
       </div>
 
       {/* Call status banner */}
-      {callStatus && (
+      {callStatus && callStatus.totalLeads > 0 && (
         <div className={`rounded-lg border px-4 py-3 text-sm ${callStatus.active ? 'border-blue-200 bg-blue-50' : 'border-green-200 bg-green-50'}`}>
           <div className={`font-medium mb-1 ${callStatus.active ? 'text-blue-800' : 'text-green-800'}`}>
-            {callStatus.active ? `📞 Calling: ${callStatus.current}` : '✓ All calls completed'}
+            {callStatus.active
+              ? `📞 Calling: ${callStatus.currentLead || callStatus.current}`
+              : `✓ All ${callStatus.totalLeads} call(s) completed`}
           </div>
           {callStatus.completed?.length > 0 && (
             <div className="text-xs text-green-700">
-              Completed: {callStatus.completed.join(', ')}
+              Completed: {callStatus.completed?.join(', ') || callStatus.completedLeads?.join(', ')}
             </div>
           )}
           {callStatus.pending?.length > 0 && (
             <div className="text-xs text-blue-600">
-              Up next: {callStatus.pending.join(', ')}
+              Up next: {callStatus.pending?.join(', ') || callStatus.pendingLeads?.join(', ')}
             </div>
           )}
           {callStatus.results?.length > 0 && (

@@ -172,17 +172,18 @@ export const whatsappService = {
     const date = new Date(appointment.scheduled_at).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', month: 'short', day: 'numeric' })
     const property = appointment.property_title || lead.property_type || 'the property'
     const location = (appointment as any).property_location || ''
+    const venue = location || process.env.VOICE_OFFICE_ADDRESS || 'our office'
     const brokerName = broker.name || 'Your Agent'
 
     if (lang === 'marathi_hinglish') {
-      return `Namaskar ${lead.name},\n\nTumchi site visit confirm zali aahe.\n📍 Project: ${property}\n📅 Date: ${date}\n🕒 Time: ${time}${location ? `\n🗺️ Location: ${location}` : ''}\n\n${brokerName} tumhala guide kartil.\nKahi question asel tar yach WhatsApp var reply kara.\n\n- GharSoch Team`
+      return `Namaskar ${lead.name},\n\nTumchi site visit confirm zali aahe.\n📍 Project: ${property}\n📅 Date: ${date}\n🕒 Time: ${time}\n🗺️ Venue: ${venue}\n\n${brokerName} tumhala guide kartil.\nKahi question asel tar yach WhatsApp var reply kara.\n\n- GharSoch Team`
     }
 
     if (lang === 'hi' || lang === 'hinglish') {
-      return `Namaste ${lead.name},\n\nAapki appointment ${property} ke liye confirm ho gayi hai.\n📅 Date: ${date}\n🕒 Time: ${time}\n\nAgent ${brokerName} aapse connect karenge.\n\nThank you,\nGharSoch Team`
+      return `Namaste ${lead.name},\n\nAapki appointment ${property} ke liye confirm ho gayi hai.\n📅 Date: ${date}\n🕒 Time: ${time}\n🗺️ Venue: ${venue}\n\nAgent ${brokerName} aapse milenge.\n\nThank you,\nGharSoch Team`
     }
 
-    return `Hi ${lead.name},\n\nYour appointment for ${property} is confirmed.\n📅 Date: ${date}\n🕒 Time: ${time}\n\n${brokerName} will be assisting you.\n\nThanks,\nGharSoch Team`
+    return `Hi ${lead.name},\n\nYour appointment for ${property} is confirmed.\n📅 Date: ${date}\n🕒 Time: ${time}\n🗺️ Venue: ${venue}\n\n${brokerName} will be assisting you.\n\nThanks,\nGharSoch Team`
   },
 
   renderPostCallFollowup(lead: SerializedLead, broker: SerializedUser, context?: string, lang: WhatsappLanguage = 'en'): string {

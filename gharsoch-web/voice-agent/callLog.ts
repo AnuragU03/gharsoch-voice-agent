@@ -87,12 +87,32 @@ export async function finalizeCall(roomName: string, durationSeconds: number): P
     console.error('[callLog] finalizeCall failed:', (err as Error).message)
   }
 
-  // Emit call completion event for sequential call queue
+  // Signal call completion for the sequential call queue.
+  // 1. In-process event bus (works if agent + Next.js share a process)
+  // 2. HTTP callback to the Next.js server (works cross-process — the real path)
   try {
     const { callEventBus } = await import('@/lib/callEvents')
     callEventBus.emit('call:completed', { roomName, voiceCallId: roomName, durationSeconds })
   } catch {
-    // Event emission is best-effort — never break the call teardown
+    // in-process emit is best-effort
+  }
+
+  // Cross-process HTTP callback — the voice agent runs in a separate process,
+  // so this is how the start-calls loop in the Next.js process actually learns
+  // the call finished. Fire-and-forget with a short timeout.
+  try {
+    const base = process.env.GHARSOCH_API_BASE || process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'
+    const controller = new AbortController()
+    const t = setTimeout(() => controller.abort(), 5000)
+    await fetch(`${base}/api/voice/call-completed`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ voiceCallId: roomName, roomName, durationSeconds }),
+      signal: controller.signal,
+    }).catch(() => {})
+    clearTimeout(t)
+  } catch {
+    // HTTP callback is best-effort — the start-calls loop has a DB-poll fallback
   }
 }
 

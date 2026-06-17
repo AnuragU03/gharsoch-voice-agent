@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useMemo, useCallback } from 'react'
+import { useState, useMemo, useCallback, useEffect, useRef, useTransition } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { Trash2, PhoneCall, Database } from 'lucide-react'
 import { LeadsTable } from './LeadsTable'
@@ -20,11 +20,31 @@ type Props = {
   stats: LeadPipelineStats
 }
 
+type CallStatus = {
+  active?: boolean
+  totalLeads?: number
+  currentLead?: string
+  current?: string
+  completed?: string[]
+  completedLeads?: string[]
+  pending?: string[]
+  pendingLeads?: string[]
+  results?: Array<{
+    success: boolean
+    lead: string
+    builder?: string
+    joinUrl?: string
+    error?: string
+  }>
+}
+
 export function LeadsWorkspace({ allLeads, initialColumns, stats }: Props) {
   const router = useRouter()
   const searchParams = useSearchParams()
+  const [, startTransition] = useTransition()
   const [view, setView] = useLeadsViewPreference()
   const [showAllLeads, setShowAllLeads] = useState(false)
+  const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   // Parse search + filters from URL
   const search = searchParams.get('q') ?? ''
@@ -169,11 +189,22 @@ export function LeadsWorkspace({ allLeads, initialColumns, stats }: Props) {
   const [isDeleting, setIsDeleting] = useState(false)
   const [isLoadingLeads, setIsLoadingLeads] = useState(false)
   const [isCalling, setIsCalling] = useState(false)
-  const [leadsLoaded, setLeadsLoaded] = useState(allLeads.length > 0)
-  const [callStatus, setCallStatus] = useState<any>(null)
-  const [pollTimer, setPollTimer] = useState<NodeJS.Timeout | null>(null)
+  const [callStatus, setCallStatus] = useState<CallStatus | null>(null)
 
   const someSelected = selected.size > 0
+
+  const refreshLeads = useCallback(() => {
+    startTransition(() => router.refresh())
+  }, [router, startTransition])
+
+  const clearCallPolling = useCallback(() => {
+    if (pollTimerRef.current) {
+      clearInterval(pollTimerRef.current)
+      pollTimerRef.current = null
+    }
+  }, [])
+
+  useEffect(() => clearCallPolling, [clearCallPolling])
 
   const toggleSelect = useCallback((id: string) => {
     setSelected(prev => {
@@ -206,7 +237,7 @@ export function LeadsWorkspace({ allLeads, initialColumns, stats }: Props) {
         toast.success(`Deleted ${data.deletedCount} lead(s).`)
         setShowDeleteSelected(false)
         setSelected(new Set())
-        window.location.reload()
+        refreshLeads()
       } else {
         toast.error(data.error || 'Failed to delete leads.')
       }
@@ -226,7 +257,7 @@ export function LeadsWorkspace({ allLeads, initialColumns, stats }: Props) {
         toast.success(`Deleted ${data.deletedCount} lead(s).`)
         setShowDeleteAll(false)
         setSelected(new Set())
-        window.location.reload()
+        refreshLeads()
       } else {
         toast.error(data.error || 'Failed to delete all leads.')
       }
@@ -237,20 +268,15 @@ export function LeadsWorkspace({ allLeads, initialColumns, stats }: Props) {
     }
   }
 
-  const handleLoadAndCall = async () => {
-    // This is now split into two buttons — kept for backwards compat
-  }
-
   const handleLoadLeads = async () => {
     setIsLoadingLeads(true)
     try {
       const res = await fetch('/api/demo/load-leads', { method: 'POST' })
       const data = await res.json()
       if (data.ok) {
-        toast.success(`Loaded ${data.seeded} warm leads from database.`)
-        setLeadsLoaded(true)
+        toast.success(`Loaded ${data.totalSeeded || data.seeded || 0} demo leads.`)
         setCallStatus(null)
-        window.location.reload()
+        refreshLeads()
       } else {
         toast.error(data.error || 'Failed to load leads.')
       }
@@ -262,6 +288,7 @@ export function LeadsWorkspace({ allLeads, initialColumns, stats }: Props) {
   }
 
   const handleStartCalling = async () => {
+    clearCallPolling()
     setIsCalling(true)
     setCallStatus(null)
     try {
@@ -284,13 +311,14 @@ export function LeadsWorkspace({ allLeads, initialColumns, stats }: Props) {
               status.totalLeads > 0 &&
               status.completedLeads?.length >= status.totalLeads
             if (allDone) {
-              clearInterval(interval)
+              clearCallPolling()
               setIsCalling(false)
               toast.success(`All ${expectedTotal} call(s) completed! Check Appointments for booked visits.`)
+              refreshLeads()
             }
           } catch { /* ignore */ }
         }, 4000)
-        setPollTimer(interval)
+        pollTimerRef.current = interval
         // Fetch initial status
         const initStatus = await fetch('/api/demo/start-calls').then(r => r.json())
         setCallStatus(initStatus)
@@ -323,7 +351,7 @@ export function LeadsWorkspace({ allLeads, initialColumns, stats }: Props) {
             disabled={isLoadingLeads}
           >
             <Database size={13} />
-            {isLoadingLeads ? 'Loading…' : 'Load Leads'}
+            {isLoadingLeads ? 'Loading...' : 'Load Leads'}
           </button>
 
           {/* Start Calling button */}
@@ -334,7 +362,7 @@ export function LeadsWorkspace({ allLeads, initialColumns, stats }: Props) {
             disabled={isCalling}
           >
             <PhoneCall size={13} />
-            {isCalling ? 'Calling…' : 'Start Calling'}
+            {isCalling ? 'Calling...' : 'Start Calling'}
           </button>
 
           {someSelected && (
@@ -370,30 +398,30 @@ export function LeadsWorkspace({ allLeads, initialColumns, stats }: Props) {
       </div>
 
       {/* Call status banner */}
-      {callStatus && callStatus.totalLeads > 0 && (
+      {callStatus && (callStatus.totalLeads || 0) > 0 && (
         <div className={`rounded-lg border px-4 py-3 text-sm ${callStatus.active ? 'border-blue-200 bg-blue-50' : 'border-green-200 bg-green-50'}`}>
           <div className={`font-medium mb-1 ${callStatus.active ? 'text-blue-800' : 'text-green-800'}`}>
             {callStatus.active
-              ? `📞 Calling: ${callStatus.currentLead || callStatus.current}`
-              : `✓ All ${callStatus.totalLeads} call(s) completed`}
+              ? `Calling: ${callStatus.currentLead || callStatus.current}`
+              : `All ${callStatus.totalLeads} call(s) completed`}
           </div>
-          {callStatus.completed?.length > 0 && (
+          {((callStatus.completed?.length || callStatus.completedLeads?.length || 0) > 0) && (
             <div className="text-xs text-green-700">
               Completed: {callStatus.completed?.join(', ') || callStatus.completedLeads?.join(', ')}
             </div>
           )}
-          {callStatus.pending?.length > 0 && (
+          {((callStatus.pending?.length || callStatus.pendingLeads?.length || 0) > 0) && (
             <div className="text-xs text-blue-600">
               Up next: {callStatus.pending?.join(', ') || callStatus.pendingLeads?.join(', ')}
             </div>
           )}
-          {callStatus.results?.length > 0 && (
+          {((callStatus.results?.length || 0) > 0) && (
             <div className="mt-1 space-y-0.5">
-              {callStatus.results.map((r: any, i: number) => (
+              {callStatus.results?.map((r, i) => (
                 <div key={i} className="text-xs">
-                  {r.success ? '✓' : '✗'} {r.lead} ({r.builder})
-                  {r.joinUrl && <> — <a href={r.joinUrl} target="_blank" rel="noopener noreferrer" className="underline text-blue-600">Join call</a></>}
-                  {r.error && <span className="text-red-600"> — {r.error}</span>}
+                  {r.success ? 'Done' : 'Failed'}: {r.lead} ({r.builder})
+                  {r.joinUrl && <> - <a href={r.joinUrl} target="_blank" rel="noopener noreferrer" className="underline text-blue-600">Join call</a></>}
+                  {r.error && <span className="text-red-600"> - {r.error}</span>}
                 </div>
               ))}
             </div>
@@ -445,7 +473,7 @@ export function LeadsWorkspace({ allLeads, initialColumns, stats }: Props) {
         onOpenChange={setShowDeleteSelected}
         title={`Delete ${selected.size} lead(s)?`}
         description={`This will permanently delete the selected ${selected.size} lead(s) and their associated data. This cannot be undone.`}
-        confirmLabel={isDeleting ? 'Deleting…' : `Delete ${selected.size}`}
+        confirmLabel={isDeleting ? 'Deleting...' : `Delete ${selected.size}`}
         isPending={isDeleting}
         onConfirm={handleDeleteSelected}
       />
@@ -456,7 +484,7 @@ export function LeadsWorkspace({ allLeads, initialColumns, stats }: Props) {
         onOpenChange={setShowDeleteAll}
         title="Delete ALL leads?"
         description={`This will permanently delete all ${allLeads.length} leads from the pipeline. This is irreversible.`}
-        confirmLabel={isDeleting ? 'Deleting…' : 'Delete All Leads'}
+        confirmLabel={isDeleting ? 'Deleting...' : 'Delete All Leads'}
         isPending={isDeleting}
         onConfirm={handleDeleteAll}
       />

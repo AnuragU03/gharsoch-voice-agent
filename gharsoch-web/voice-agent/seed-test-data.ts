@@ -43,7 +43,7 @@ async function main() {
       $set: {
         name: 'Demo Broker',
         phone: '+919999944829',
-        email: 'demo-broker@gharsoch.local',
+        email: 'Broker.Broker@gharsoch.local',
         role: 'broker',
         status: 'active',
         google_calendar_enabled: true,

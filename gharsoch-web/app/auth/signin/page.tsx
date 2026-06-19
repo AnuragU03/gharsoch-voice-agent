@@ -190,7 +190,7 @@ export default async function SignInPage({
               cursor: pointer;
               transition: background 0.15s, box-shadow 0.15s;
               box-shadow: var(--shadow-1);
-              letter-spacing: -0.01em;
+              letter-spacing: 0;
               font-family: inherit;
             }
             .gs-signin-btn:hover {

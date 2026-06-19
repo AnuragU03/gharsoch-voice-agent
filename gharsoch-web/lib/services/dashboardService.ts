@@ -1,10 +1,9 @@
-import clientPromise from '@/lib/mongodb'
+import { getDb } from '@/lib/mongodb'
 import type { Appointment } from '@/models/Appointment'
 import type { Campaign } from '@/models/Campaign'
 import type { Lead } from '@/models/Lead'
 import type { AgentDashboardRun } from '@/lib/services/agentDashboardService'
 
-const DB_NAME = process.env.MONGODB_DB || 'test'
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000
 
 export type DashboardLead = Omit<Lead, '_id' | 'created_at' | 'updated_at' | 'last_contacted_at' | 'next_follow_up_date'> & {
@@ -30,6 +29,8 @@ export type DashboardCampaign = Omit<Campaign, '_id' | 'created_at' | 'updated_a
   end_date: string | null
   started_at?: string | null
   deferred_until?: string | null
+  connected_count?: number
+  booked_count?: number
 }
 
 export type DashboardData = {
@@ -141,17 +142,8 @@ function serializeRun(run: any): AgentDashboardRun {
   }
 }
 
-function byRecent(a: any, b: any) {
-  return new Date(b.started_at || b.created_at || b.updated_at || 0).getTime() - new Date(a.started_at || a.created_at || a.updated_at || 0).getTime()
-}
-
-function byUpcoming(a: any, b: any) {
-  return new Date(a.scheduled_at || 0).getTime() - new Date(b.scheduled_at || 0).getTime()
-}
-
 export async function getDashboardData(): Promise<DashboardData> {
-  const client = await clientPromise
-  const db = client.db(DB_NAME)
+  const db = await getDb()
   const calls = db.collection('calls')
   const appointments = db.collection('appointments')
   const leads = db.collection('leads')
@@ -186,17 +178,29 @@ export async function getDashboardData(): Promise<DashboardData> {
     leads.countDocuments(dateRangeFilter('created_at', yesterday)),
     runs.countDocuments(dateRangeFilter('created_at', yesterday)),
     leads
-      .find({
-        $or: [
-          { status: 'hot' },
-          { interest_level: 'hot' },
-          { next_follow_up_date: { $lt: now } },
-          { next_follow_up_date: { $lt: now.toISOString() } },
-        ],
-      })
-      .limit(50)
+      .aggregate([
+        {
+          $match: {
+            $or: [
+              { status: 'hot' },
+              { interest_level: 'hot' },
+              { next_follow_up_date: { $lt: now } },
+              { next_follow_up_date: { $lt: now.toISOString() } },
+            ],
+          },
+        },
+        {
+          $addFields: {
+            urgency_rank: {
+              $cond: [{ $in: ['$interest_level', ['hot', 'Hot', 'HOT']] }, 1, 0],
+            },
+          },
+        },
+        { $sort: { urgency_rank: -1, next_follow_up_date: 1, updated_at: -1 } },
+        { $limit: 5 },
+      ])
       .toArray(),
-    runs.find({}).limit(80).toArray(),
+    runs.find({}).sort({ started_at: -1, created_at: -1, updated_at: -1 }).limit(6).toArray(),
     appointments
       .find({
         $or: [
@@ -204,20 +208,13 @@ export async function getDashboardData(): Promise<DashboardData> {
           { scheduled_at: { $gte: now.toISOString(), $lt: next24h.toISOString() } },
         ],
       })
-      .limit(30)
+      .sort({ scheduled_at: 1 })
+      .limit(3)
       .toArray(),
-    campaigns.find({ status: 'dialing' }).limit(20).toArray(),
+    campaigns.find({ status: 'dialing' }).sort({ started_at: -1, created_at: -1, updated_at: -1 }).limit(3).toArray(),
   ])
 
-  const urgent_leads = urgentLeadDocs
-    .sort((a: any, b: any) => {
-      const aScore = String(a.interest_level || a.status).toLowerCase() === 'hot' ? 1 : 0
-      const bScore = String(b.interest_level || b.status).toLowerCase() === 'hot' ? 1 : 0
-      if (aScore !== bScore) return bScore - aScore
-      return new Date(a.next_follow_up_date || a.updated_at || 0).getTime() - new Date(b.next_follow_up_date || b.updated_at || 0).getTime()
-    })
-    .slice(0, 5)
-    .map(serializeLead)
+  const urgent_leads = urgentLeadDocs.map(serializeLead)
 
   return {
     today: {
@@ -233,8 +230,8 @@ export async function getDashboardData(): Promise<DashboardData> {
       agent_runs: agentRunsYesterday,
     },
     urgent_leads,
-    recent_runs: recentRunDocs.sort(byRecent).slice(0, 6).map(serializeRun),
-    upcoming_appointments: upcomingAppointmentDocs.sort(byUpcoming).slice(0, 3).map(serializeAppointment),
-    active_campaigns: activeCampaignDocs.sort(byRecent).map(serializeCampaign),
+    recent_runs: recentRunDocs.map(serializeRun),
+    upcoming_appointments: upcomingAppointmentDocs.map(serializeAppointment),
+    active_campaigns: activeCampaignDocs.map(serializeCampaign),
   }
 }

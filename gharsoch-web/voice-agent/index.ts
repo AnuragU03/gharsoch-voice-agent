@@ -43,8 +43,9 @@ import {
   USER_AWAY_TIMEOUT_SECONDS,
   WRAPUP_PROMPTS,
 } from './constants'
-import { appendTranscript, finalizeCall, getCustomerMemory, markCallActive } from './callLog'
+import { appendTranscript, finalizeCall, getCustomerMemory, markCallActive, saveTranscriptToFile } from './callLog'
 import { INBOUND_ROOM_PREFIX, prepareInboundCall } from './inbound'
+import { CallRecorder } from './recorder'
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
@@ -212,14 +213,17 @@ export default defineAgent({
       disconnecting = true
       void (async () => {
         await sleep(delaySeconds * 1000)
-        // Let the goodbye finish playing before tearing the room down (bounded),
-        // so the customer hears the full closing line instead of a mid-word cut.
+        // Wait for ALL queued speech (goodbye lines) to finish playing.
+        // This is critical — without it, the customer hears the goodbye
+        // cut off mid-sentence when the room is deleted.
         try {
-          const speech: any = (sessionRef as any)?.currentSpeech
-          if (speech?.waitForPlayout) {
-            await Promise.race([speech.waitForPlayout(), sleep(10_000)])
-            await sleep(300)
+          const session = sessionRef as any
+          // Wait up to 20s for the current speech to finish
+          if (session?.currentSpeech?.waitForPlayout) {
+            await Promise.race([session.currentSpeech.waitForPlayout(), sleep(20_000)])
           }
+          // Extra 1.5s silence after playout so the customer doesn't hear an abrupt cut
+          await sleep(1500)
         } catch {
           // playout wait is best-effort
         }
@@ -264,13 +268,12 @@ export default defineAgent({
     })
 
     sessionRef = session
-    await session.start({ agent, room: ctx.room })
 
     // WebRTC test transport: the "customer" is a human clicking a browser link,
-    // so wait for them to actually join before greeting (up to 4 min), instead
+    // so wait for them to actually join before starting the session, instead
     // of talking to an empty room like the SIP path (where the callee is already
     // bridged in when the agent joins).
-    const isWebrtc = String(metadata.transport || '').toLowerCase() === 'webrtc'
+    const isWebrtc = String(metadata.transport || '').toLowerCase() === 'webrtc' || roomName.startsWith('web-')
     if (isWebrtc) {
       console.log(`[voice-agent] webrtc room — waiting for the customer to join ${roomName}…`)
       const waitStart = Date.now()
@@ -283,12 +286,37 @@ export default defineAgent({
         hangup(0)
         return
       }
-      console.log('[voice-agent] customer joined — greeting')
-      await sleep(1000) // give their audio track a beat to publish
+      console.log('[voice-agent] customer joined — waiting for audio track…')
+
+      // Wait until the customer actually publishes their microphone track (up to 30s).
+      // The participant object appears first; the audio track is published shortly after
+      // the browser grants mic permission. Starting the session before the track is
+      // subscribed causes the STT/VAD pipeline to miss all customer speech.
+      const trackWaitStart = Date.now()
+      let trackReady = false
+      while (!trackReady && Date.now() - trackWaitStart < 30_000) {
+        if (disconnecting) return
+        const participants = Array.from((ctx.room.remoteParticipants as Map<string, any>).values())
+        for (const p of participants) {
+          const tracks = p.trackPublications
+          if (tracks && (tracks instanceof Map ? tracks.size > 0 : Object.keys(tracks).length > 0)) {
+            trackReady = true
+            break
+          }
+        }
+        if (!trackReady) await sleep(500)
+      }
+      console.log(`[voice-agent] audio track ${trackReady ? 'ready' : 'timed out — proceeding anyway'} — greeting`)
+      await sleep(500) // small buffer after track ready before starting session
     }
+
+    await session.start({ agent, room: ctx.room })
 
     const callStart = Date.now()
     await markCallActive(roomName)
+
+    // ── Audio recording ───────────────────────────────────────────────────
+    const recorder = new CallRecorder(roomName)
 
     // Agent speaks first — DETERMINISTIC greeting via say() (no LLM, no tools on
     // turn 1). The model only engages once the customer actually replies, which
@@ -355,6 +383,33 @@ export default defineAgent({
         // transcript forwarding must never break the call
       }
     })
+
+    // ── Audio recording: capture customer audio frames ────────────────────
+    // The recorder captures what comes from the customer's mic. Agent audio
+    // (TTS output) is synthesized locally, so we also capture it below.
+    // NOTE: The LiveKit agents SDK doesn't expose a clean "room mix" stream,
+    // so we record the customer side via TrackSubscribed + the agent side via
+    // the ConversationItemAdded text (transcript). Full mixed recording requires
+    // LiveKit Egress (production). For local dev, the WAV contains customer audio only.
+    try {
+      const { AudioStream, RoomEvent } = await import('@livekit/rtc-node')
+      ctx.room.on(RoomEvent.TrackSubscribed, (track: any) => {
+        if (track.kind !== 1) return // 1 = AUDIO
+        const audioStream = new AudioStream(track, { sampleRate: 24000, numChannels: 1 })
+        void (async () => {
+          try {
+            for await (const frame of audioStream as any) {
+              if (disconnecting) break
+              if (frame?.data) recorder.pushFrame(frame.data)
+            }
+          } catch {
+            // Stream closed — normal on disconnect
+          }
+        })()
+      })
+    } catch (err) {
+      console.warn('[voice-agent] audio recording setup failed (non-fatal):', (err as Error).message)
+    }
 
     // ── Silence / user-away handling ──────────────────────────────────────
     let silencePrompts = 0
@@ -429,11 +484,30 @@ export default defineAgent({
       if (silenceTimer) clearTimeout(silenceTimer)
       const durationSeconds = (Date.now() - callStart) / 1000
       await finalizeCall(roomName, durationSeconds)
-      // Post-Call Reconciler: lead state machine + cross-agent memory. Awaited
-      // INLINE (not via dispatchEvent's background fire) because the job process
-      // exits right after shutdown — a backgrounded write would be killed mid-flight.
-      // Skip 'web-' rooms: that's the voice:test browser harness, which has no
-      // call record or lead to reconcile (avoids a misleading call_not_found log).
+
+      // Save audio recording to local file
+      try {
+        const audioPath = recorder.finalize()
+        if (audioPath) {
+          // Update call record with the local recording path
+          const calls = await import('@/lib/mongodb').then(m => m.getCollection('calls'))
+          await calls.updateOne(
+            { $or: [{ voice_call_id: roomName }, { room_name: roomName }] },
+            { $set: { local_recording_path: audioPath, updated_at: new Date() } }
+          )
+        }
+      } catch (err) {
+        console.warn('[voice-agent] audio recording save failed:', (err as Error).message)
+      }
+
+      // Save transcript to local file
+      try {
+        await saveTranscriptToFile(roomName, customerName, customerPhone)
+      } catch (err) {
+        console.warn('[voice-agent] transcript save failed:', (err as Error).message)
+      }
+
+      // Post-Call Reconciler: lead state machine + cross-agent memory.
       if (roomName.startsWith('web-')) {
         console.log('[voice-agent] test harness room — skipping post-call reconcile')
       } else {

@@ -22,9 +22,11 @@ const options: Record<string, any> = {
   tlsAllowInvalidHostnames: true,
   // Connection pool settings for dev
   maxPoolSize: 10,
-  // Atlas can be slow/flaky to first-connect from a home ISP. 10s was too tight —
-  // a cold connection made every in-call DB tool (book_appointment, check_availability,
-  // save_conversation_summary, log_call_outcome) time out mid-call. Give it real headroom.
+  // Generous timeouts — the VOICE AGENT runs in a separate process and connects
+  // to Atlas from a home ISP in India (slow first connect). Tight timeouts caused
+  // in-call DB tools (book_appointment, log_call_outcome) to time out mid-call,
+  // so appointments never got saved. Page-load speed is handled separately by the
+  // non-blocking instrumentation hook + connection warm-up, NOT by short timeouts.
   serverSelectionTimeoutMS: 30000,
   connectTimeoutMS: 30000,
   socketTimeoutMS: 45000,

@@ -35,9 +35,27 @@ async function createIndexes() {
           // Non-unique compound index
           await collection.createIndex({ agent_id: 1, started_at: -1 });
         }
+
+        if (collName === 'leads') {
+          await collection.createIndex({ is_deleted: 1, next_follow_up_date: 1, updated_at: -1 });
+          await collection.createIndex({ is_deleted: 1, status: 1, next_follow_up_date: 1 });
+          await collection.createIndex({ is_deleted: 1, interest_level: 1, updated_at: -1 });
+          await collection.createIndex({ is_deleted: 1, dnd_status: 1 });
+          await collection.createIndex({ broker_id: 1, phone: 1 });
+        }
+
+        if (collName === 'calls') {
+          await collection.createIndex({ created_at: -1, duration: 1 });
+          await collection.createIndex({ voice_call_id: 1 });
+        }
         
         if (collName === 'appointments') {
           await collection.createIndex({ scheduled_at: 1 });
+          await collection.createIndex({ is_deleted: 1, scheduled_at: 1, status: 1 });
+        }
+
+        if (collName === 'campaigns') {
+          await collection.createIndex({ status: 1, started_at: -1, created_at: -1 });
         }
         
         if (collName === 'clients') {

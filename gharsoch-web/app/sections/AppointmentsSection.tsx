@@ -8,7 +8,7 @@ import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { Pill } from '@/components/Pill'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { EditAppointmentDialog } from '@/components/appointments/EditAppointmentDialog'
-import { CalendarDays, Plus } from 'lucide-react'
+import { CalendarDays, Plus, Pencil } from 'lucide-react'
 import type { SerializedAppointment, AppointmentDetail, AppointmentStripData } from '@/lib/services/appointmentService'
 
 type SelectableLead = { _id: string; name: string; phone: string }
@@ -100,7 +100,7 @@ function CalendarEvent({
   )
 }
 
-function AppointmentDetailDrawer({ detail, open, onClose }: { detail: AppointmentDetail | null; open: boolean; onClose: () => void }) {
+function AppointmentDetailDrawer({ detail, open, onClose, onEdit }: { detail: AppointmentDetail | null; open: boolean; onClose: () => void; onEdit?: (appt: SerializedAppointment) => void }) {
   return (
     <Sheet open={open} onOpenChange={onClose}>
       <SheetContent side="right" className="w-[540px] max-w-[92vw] overflow-y-auto border-hairline bg-surface p-0 shadow-elev-2">
@@ -113,7 +113,19 @@ function AppointmentDetailDrawer({ detail, open, onClose }: { detail: Appointmen
               {detail?.scheduled_at ? new Date(detail.scheduled_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : 'Loading…'}
             </div>
           </div>
-          {detail && <Pill variant={detail.status === 'confirmed' ? 'success' : detail.status === 'cancelled' ? 'failed' : 'idle'}>{detail.status}</Pill>}
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            {detail && onEdit && (
+              <button
+                type="button"
+                className="btn ghost sm"
+                onClick={() => onEdit(detail as SerializedAppointment)}
+                title="Edit appointment"
+              >
+                <Pencil size={13} strokeWidth={1.8} /> Edit
+              </button>
+            )}
+            {detail && <Pill variant={detail.status === 'confirmed' ? 'success' : detail.status === 'cancelled' ? 'failed' : 'idle'}>{detail.status}</Pill>}
+          </div>
         </div>
         {detail && (
           <div className="drawer">
@@ -241,12 +253,14 @@ function NewBookingModal({ open, onClose, leads, properties }: { open: boolean; 
 export function AppointmentsSection({
   todayAppts,
   upcomingAppts,
+  allAppts,
   leads,
   properties,
   strip,
 }: {
   todayAppts: SerializedAppointment[]
   upcomingAppts: SerializedAppointment[]
+  allAppts: SerializedAppointment[]
   leads: SelectableLead[]
   properties: SelectableProperty[]
   strip: AppointmentStripData
@@ -254,7 +268,7 @@ export function AppointmentsSection({
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [drawerDetail, setDrawerDetail] = useState<AppointmentDetail | null>(null)
   const [modalOpen, setModalOpen] = useState(false)
-  const [view, setView] = useState<'list' | 'calendar'>('list')
+  const [view, setView] = useState<'list' | 'calendar' | 'all'>('list')
 
   // Action state — lifted from drawer to support row-level kebab menu
   const [actionAppt, setActionAppt] = useState<SerializedAppointment | null>(null)
@@ -305,15 +319,14 @@ export function AppointmentsSection({
     }
   }
 
-  const allAppts = [...todayAppts, ...upcomingAppts]
-  const findAppt = (id: string) => allAppts.find(a => a._id === id) || null
+  const allCombined = allAppts  // from props — full list including past
+  const findAppt = (id: string) => allCombined.find(a => a._id === id) || null
 
   const rowActions = (appt: SerializedAppointment) => ({
     onReschedule: () => { setActionAppt(appt); setShowEdit(true) },
     onCancel: () => { setActionAppt(appt); setShowCancel(true) },
     onDelete: () => { setActionAppt(appt); setShowDelete(true) },
   })
-
   const stripCells = [
     { label: 'Total', value: String(strip.total) },
     { label: 'Confirmed', value: String(strip.confirmed) },
@@ -337,6 +350,13 @@ export function AppointmentsSection({
             <p className="sub">All scheduled, confirmed, and upcoming property visits in one place.</p>
           </div>
           <div className="actions">
+            <button
+              type="button"
+              className={`btn ghost sm${view === 'all' ? ' active' : ''}`}
+              onClick={() => setView((v) => v === 'all' ? 'list' : 'all')}
+            >
+              All
+            </button>
             <button
               type="button"
               className={`btn ghost sm${view === 'calendar' ? ' active' : ''}`}
@@ -393,8 +413,7 @@ export function AppointmentsSection({
 
         {view === 'list' ? (
           <>
-        <div className="panel" style={{ marginBottom: 20 }}>
-          <div className="panel-head">
+        <div className="panel" style={{ marginBottom: 20 }}>          <div className="panel-head">
             <div>
               <div className="panel-title">
                 Today{' '}
@@ -443,9 +462,55 @@ export function AppointmentsSection({
         </div>
           </>
         ) : null}
+        {view === 'all' ? (
+          <div className="panel">
+            <div className="panel-head">
+              <div>
+                <div className="panel-title">
+                  All Appointments{' '}
+                  <span style={{ marginLeft: 8, background: 'var(--surface-2)', borderRadius: 999, padding: '2px 10px', fontSize: 12, color: 'var(--ink-3)' }}>
+                    {allCombined.length}
+                  </span>
+                </div>
+                <div className="panel-sub">Every appointment — past, present, and upcoming.</div>
+              </div>
+            </div>
+            <div className="panel-body p-0">
+              {allCombined.length > 0 ? (
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th style={{ width: 80 }}>Time</th>
+                      <th>Lead</th>
+                      <th>Property</th>
+                      <th>Notes</th>
+                      <th style={{ textAlign: 'right' }}>Status</th>
+                      <th style={{ width: 40 }}></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {allCombined.map(a => (
+                      <AppointmentRow key={a._id} appt={a} onClick={() => handleRowClick(a._id)} {...rowActions(a)} />
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <div style={{ padding: '32px 18px', textAlign: 'center', color: 'var(--ink-3)', fontSize: 13 }}>
+                  No appointments found.
+                </div>
+              )}
+            </div>
+          </div>
+        ) : null}
+
       </section>
 
-      <AppointmentDetailDrawer detail={drawerDetail} open={drawerOpen} onClose={() => setDrawerOpen(false)} />
+      <AppointmentDetailDrawer
+        detail={drawerDetail}
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        onEdit={(appt) => { setActionAppt(appt); setDrawerOpen(false); setShowEdit(true) }}
+      />
       <NewBookingModal open={modalOpen} onClose={() => setModalOpen(false)} leads={leads} properties={properties} />
 
       {/* Reschedule dialog */}

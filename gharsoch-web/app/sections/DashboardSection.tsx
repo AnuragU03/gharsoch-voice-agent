@@ -65,7 +65,7 @@ function formatTime(iso: string) {
   })
 }
 
-function relativeTime(value?: string | null) {
+function relativeTime(value?: string | Date | null) {
   if (!value) return 'Not contacted'
   return formatDistanceToNow(new Date(value), { addSuffix: true })
 }
@@ -444,15 +444,15 @@ export function DashboardSection({ data }: { data: DashboardData }) {
       <style jsx global>{`
         .dash-page { display: flex; flex-direction: column; gap: 24px; }
         .dash-head { align-items: flex-start; margin-bottom: 0; }
-        .dash-title { font-size: 24px; font-weight: 600; letter-spacing: -0.03em; }
+        .dash-title { font-size: 24px; font-weight: 650; letter-spacing: 0; }
         .dash-sub { display: flex; gap: 10px; align-items: center; margin-top: 6px; font-size: 13px; }
         .dash-sub span { color: var(--ink-4); }
         .dash-actions { align-items: center; }
         .dash-action-btn { height: 32px; padding-inline: 12px; }
         .dash-hero-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
-        .dash-metric-card { padding: 16px; box-shadow: var(--shadow-sm); }
+        .dash-metric-card { padding: 16px; border-radius: var(--radius-md); box-shadow: var(--shadow-1); }
         .dash-metric-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-        .dash-metric-value { font-size: 24px; font-weight: 600; letter-spacing: -0.04em; color: var(--ink); }
+        .dash-metric-value { font-size: 24px; font-weight: 600; letter-spacing: 0; color: var(--ink); }
         .dash-metric-label { margin-top: 5px; color: var(--ink-3); font-size: 11px; letter-spacing: 0.02em; }
         .dash-trend { margin-top: 9px; color: var(--ink-4); font-size: 11px; }
         .dash-trend.is-up { color: #2f9e66; }
@@ -464,7 +464,7 @@ export function DashboardSection({ data }: { data: DashboardData }) {
         .dash-spark-violet { color: #7c5cff; }
         .dash-grid { gap: 24px; }
         .dash-stack { display: flex; flex-direction: column; gap: 24px; }
-        .dash-panel { overflow: hidden; box-shadow: var(--shadow-sm); }
+        .dash-panel { overflow: hidden; border-radius: var(--radius-md); box-shadow: var(--shadow-1); }
         .dash-panel-head { display: flex; align-items: center; justify-content: space-between; padding: 16px 16px 8px; }
         .dash-panel-title { font-size: 13px; font-weight: 600; color: var(--ink); }
         .dash-panel-link { color: var(--ink-3); font-size: 12px; text-decoration: none; }
@@ -533,7 +533,7 @@ export function DashboardSection({ data }: { data: DashboardData }) {
           background: linear-gradient(135deg, #ff8a4c, #d4541f);
           font-size: 11px;
           font-weight: 700;
-          letter-spacing: -0.02em;
+          letter-spacing: 0;
         }
         .dash-lead-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
         .dash-appointment-hero {

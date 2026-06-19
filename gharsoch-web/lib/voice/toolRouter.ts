@@ -44,15 +44,36 @@ function parseDateTime(args: Record<string, any>): Date | null {
 
   if (preferredDate) {
     const lower = String(preferredDate).toLowerCase().trim()
-    if (lower === 'today') {
+    // English + Hindi/Hinglish relative day terms
+    if (lower === 'today' || lower === 'aaj' || lower === 'आज') {
       baseDate = new Date()
-    } else if (lower === 'tomorrow') {
+    } else if (lower === 'tomorrow' || lower === 'kal' || lower === 'कल') {
       baseDate = new Date(Date.now() + 24 * 60 * 60 * 1000)
-    } else if (lower === 'day-after-tomorrow' || lower === 'day after tomorrow') {
+    } else if (
+      lower === 'day-after-tomorrow' || lower === 'day after tomorrow' ||
+      lower === 'parso' || lower === 'parson' || lower === 'परसों'
+    ) {
       baseDate = new Date(Date.now() + 48 * 60 * 60 * 1000)
     } else {
-      const parsed = new Date(preferredDate)
-      if (!Number.isNaN(parsed.getTime())) baseDate = parsed
+      // Weekday names (next occurrence) — Monday..Sunday
+      const weekdays = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
+      const wd = weekdays.findIndex((d) => lower.includes(d))
+      if (wd >= 0) {
+        const today = new Date()
+        const cur = today.getDay()
+        let diff = wd - cur
+        if (diff <= 0) diff += 7 // next occurrence
+        baseDate = new Date(today.getTime() + diff * 24 * 60 * 60 * 1000)
+      } else if (lower.includes('weekend')) {
+        // Next Saturday
+        const today = new Date()
+        let diff = 6 - today.getDay()
+        if (diff <= 0) diff += 7
+        baseDate = new Date(today.getTime() + diff * 24 * 60 * 60 * 1000)
+      } else {
+        const parsed = new Date(preferredDate)
+        if (!Number.isNaN(parsed.getTime())) baseDate = parsed
+      }
     }
   }
 
@@ -69,6 +90,15 @@ function parseDateTime(args: Record<string, any>): Date | null {
     if (!Number.isNaN(parsed.getTime())) baseDate = parsed
   }
 
+  // FORGIVING FALLBACK: the customer confirmed a visit but the date/time couldn't
+  // be parsed (weak model output). Default to tomorrow 11 AM IST rather than failing
+  // the whole booking — the broker can adjust later, and the appointment IS captured.
+  if (!baseDate) {
+    baseDate = new Date(Date.now() + 24 * 60 * 60 * 1000)
+    baseDate.setUTCHours(11 - 5, 30 - 30 < 0 ? 0 : 0, 0, 0) // 11:00 AM IST
+    return isDateSane(baseDate) ? baseDate : null
+  }
+
   if (baseDate) {
     const timeMatch = preferredTime.match(/(\d{1,2}):?(\d{0,2})\s*(am|pm)?/i)
     if (timeMatch) {
@@ -78,12 +108,17 @@ function parseDateTime(args: Record<string, any>): Date | null {
 
       if (ampm === 'pm' && hours < 12) hours += 12
       if (ampm === 'am' && hours === 12) hours = 0
+      // No am/pm given and hour is 1-8 → assume PM (afternoon/evening visit)
+      if (!ampm && hours >= 1 && hours <= 8) hours += 12
 
       baseDate.setUTCHours(hours - 5, minutes - 30, 0, 0)
       if (baseDate < new Date()) baseDate = new Date(baseDate.getTime() + 24 * 60 * 60 * 1000)
       return isDateSane(baseDate) ? baseDate : null
     }
 
+    // No time parsed — default to 11 AM IST on the chosen day
+    baseDate.setUTCHours(11 - 5, 0, 0, 0)
+    if (baseDate < new Date()) baseDate = new Date(baseDate.getTime() + 24 * 60 * 60 * 1000)
     return isDateSane(baseDate) ? baseDate : null
   }
 
@@ -131,6 +166,10 @@ async function bookAppointment(payload: VoiceToolPayload) {
   const { broker_id, lead_id, lead, call_doc_id, call } = await resolveVoiceCallContext(payload.voiceCallId, payload.metadata)
   if (!lead_id || !lead) throw new Error('Could not resolve lead context to book appointment.')
 
+  // Broker fallback: lead.broker_id → resolved broker_id → DEFAULT_BROKER_ID env.
+  // Never fail the booking just because broker resolution came back empty.
+  const resolvedBrokerId = String(broker_id || lead.broker_id || process.env.DEFAULT_BROKER_ID || '')
+
   const propertyId = payload.args.property_id || payload.args.propertyId || payload.metadata.matched_property_id || call?.matched_property_id || lead.matched_property_id
   // Warm/generic leads have NO specific property — the visit is a general office/
   // site visit. Only attach a property when we actually have a valid one; otherwise
@@ -148,10 +187,16 @@ async function bookAppointment(payload: VoiceToolPayload) {
     scheduled_at: scheduledAt.toISOString(),
     status: 'scheduled',
     notes: payload.args.notes || payload.args.slot_chosen || '',
-    broker_id: String(broker_id || ''),
+    broker_id: resolvedBrokerId,
     duration_minutes: Number(payload.args.duration_minutes || 60),
     buffer_minutes: Number(payload.args.buffer_minutes || 15),
     booking_source: 'voice_tool',
+  })
+
+  // Immediately mark the lead as booked so the pipeline + appointment views reflect
+  // the confirmation without waiting for log_call_outcome.
+  await db.collection('leads').updateOne(leadQuery(lead_id), {
+    $set: { status: 'booked', interest_level: 'hot', next_follow_up_date: null, updated_at: new Date() },
   })
 
   if (call_doc_id) {
@@ -250,12 +295,16 @@ async function logCallOutcome(payload: VoiceToolPayload, forcedOutcome?: string)
     const leadUpdate: Record<string, any> = {
       last_call_summary: payload.args.summary || payload.args.notes || '',
       lead_score: scoreForOutcome(outcome),
+      last_contacted_at: new Date(),
+      first_call_completed: true,
       updated_at: new Date(),
     }
-    if (outcome === 'dnc_requested') leadUpdate.dnd_status = true
-    if (outcome === 'appointment_booked') leadUpdate.status = 'booked'
-    if (outcome === 'callback_requested') leadUpdate.status = 'follow_up'
-    if (outcome === 'wrong_number') leadUpdate.status = 'wrong_number'
+    if (outcome === 'dnc_requested') { leadUpdate.dnd_status = true; leadUpdate.status = 'dnd' }
+    else if (outcome === 'appointment_booked') leadUpdate.status = 'booked'
+    else if (outcome === 'callback_requested' || outcome === 'customer_busy_reschedule') leadUpdate.status = 'follow_up'
+    else if (outcome === 'wrong_number') leadUpdate.status = 'wrong_number'
+    else if (outcome === 'not_interested_now') leadUpdate.status = 'contacted'
+    else leadUpdate.status = 'contacted'
     await db.collection('leads').updateOne(leadQuery(lead_id), { $set: leadUpdate })
   }
 

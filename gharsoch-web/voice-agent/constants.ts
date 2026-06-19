@@ -76,6 +76,71 @@ export const WRAPUP_PROMPTS: Record<string, string> = {
   'hi-EN': "Politely wrap up in ONE line: 'जी, main aapko WhatsApp pe details bhej deta hoon. धन्यवाद!' Then stop.",
 }
 
+/**
+ * Step 1 of the closing ritual — ask if they need anything else.
+ * The LLM says this aloud, waits for response, then proceeds to Step 2.
+ */
+export const CLOSING_CHECKIN_TEXTS: Record<string, string> = {
+  'hi-IN': 'और कोई सवाल था जी? कुछ और पूछना था?',
+  'mr-IN': 'आणखी काही विचारायचं होतं का जी?',
+  'en-IN': 'Is there anything else I can help you with before we wrap up?',
+  'hi-EN': 'और कोई सवाल था जी? कुछ और पूछना था?',
+}
+
+/**
+ * Step 3 of the closing ritual — final goodbye line before calling tools.
+ * Keep to ONE sentence. Spoken by the agent right before save_conversation_summary → log_call_outcome → end_call.
+ */
+export const GOODBYE_TEXTS: Record<string, string> = {
+  'hi-IN': 'धन्यवाद जी! Take care, अच्छे से रहिए।',
+  'mr-IN': 'धन्यवाद जी! काळजी घ्या.',
+  'en-IN': 'Thank you so much! Have a wonderful day. Take care!',
+  'hi-EN': 'धन्यवाद जी! Take care, अच्छे से रहिए।',
+}
+
+/**
+ * Step 2 outcome-specific closing remarks — sent as an LLM instruction so the
+ * model says the right thing based on what was achieved this call.
+ */
+export const CLOSING_REMARKS: Record<string, Record<string, string>> = {
+  appointment_booked: {
+    'hi-IN': 'बढ़िया जी! मैं WhatsApp पे appointment details और property की photos भेज देता हूँ।',
+    'mr-IN': 'छान जी! WhatsApp वर appointment details आणि photos पाठवतो.',
+    'en-IN': 'Great! I\'ll send the appointment details and property photos on WhatsApp right away.',
+    'hi-EN': 'बढ़िया जी! WhatsApp पे appointment details भेज देता हूँ।',
+  },
+  callback_requested: {
+    'hi-IN': 'ठीक है जी, उस time पे call करता हूँ। तब तक कुछ mind में आए तो WhatsApp कर दीजिए।',
+    'mr-IN': 'ठीक आहे जी, त्या वेळी call करतो. तोपर्यंत काही असेल तर WhatsApp करा.',
+    'en-IN': 'No problem! I\'ll call you back at the scheduled time. Feel free to WhatsApp me in the meantime.',
+    'hi-EN': 'ठीक है जी, उस time पे call करता हूँ। WhatsApp भी कर सकते हैं।',
+  },
+  not_interested_now: {
+    'hi-IN': 'कोई बात नहीं जी। Future में कभी भी कुछ चाहिए हो तो बेझिझक call कीजिए।',
+    'mr-IN': 'काही हरकत नाही जी. भविष्यात काही लागलं तर नक्की call करा.',
+    'en-IN': 'No worries at all! If you ever need anything in the future, feel free to reach out anytime.',
+    'hi-EN': 'कोई बात नहीं जी। कभी भी जरूरत हो तो call कीजिए।',
+  },
+  customer_busy_reschedule: {
+    'hi-IN': 'बिल्कुल जी, आपकी convenience पर बात करेंगे। उस time पे call करता हूँ।',
+    'mr-IN': 'नक्कीच जी, तुमच्या वेळेनुसार बोलू. त्या वेळी call करतो.',
+    'en-IN': 'Absolutely! We\'ll connect at a better time. I\'ll call you then.',
+    'hi-EN': 'बिल्कुल जी, उस time पे call करता हूँ।',
+  },
+  existing_customer: {
+    'hi-IN': 'अच्छा जी! अगर कोई नई requirement हो या कुछ update चाहिए तो call कीजिए।',
+    'mr-IN': 'ठीक आहे जी! नवीन requirement असेल तर call करा.',
+    'en-IN': 'Of course! If there\'s anything new you need, don\'t hesitate to call.',
+    'hi-EN': 'अच्छा जी! कोई नई requirement हो तो call कीजिए।',
+  },
+  default: {
+    'hi-IN': 'ठीक है जी! कोई भी सवाल हो तो call या WhatsApp कर सकते हैं।',
+    'mr-IN': 'ठीक आहे जी! काही प्रश्न असेल तर call किंवा WhatsApp करा.',
+    'en-IN': 'Alright! Feel free to call or WhatsApp if you have any questions.',
+    'hi-EN': 'ठीक है जी! कोई सवाल हो तो call या WhatsApp कीजिए।',
+  },
+}
+
 export const VALID_OUTCOMES = [
   'appointment_booked',
   'callback_requested',

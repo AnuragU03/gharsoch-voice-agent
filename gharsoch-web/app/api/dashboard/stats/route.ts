@@ -33,12 +33,12 @@ export async function GET() {
       qualifiedLeads,
       dncCount,
     ] = await Promise.all([
-      leads.countDocuments({ is_deleted: { $ne: true }, is_deleted: { $ne: true } }),
+      leads.countDocuments({ is_deleted: { $ne: true } }),
       leads.countDocuments({ is_deleted: { $ne: true }, created_at: { $gte: today, $lt: tomorrow } }),
       leads.countDocuments({ is_deleted: { $ne: true }, interest_level: 'hot' }),
       calls.countDocuments({}),
       calls.countDocuments({ created_at: { $gte: today, $lt: tomorrow } }),
-      appointments.countDocuments({ is_deleted: { $ne: true }, is_deleted: { $ne: true } }),
+      appointments.countDocuments({ is_deleted: { $ne: true } }),
       appointments.countDocuments({ is_deleted: { $ne: true }, scheduled_at: { $gte: new Date() }, status: { $in: ['scheduled', 'confirmed'] } }),
       campaigns.countDocuments({ status: 'active' }),
       campaigns.countDocuments({}),
@@ -54,11 +54,14 @@ export async function GET() {
     // Call performance (last 7 days)
     const sevenDaysAgo = new Date()
     sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7)
-    const recentCalls = await calls.find({ created_at: { $gte: sevenDaysAgo } }).toArray()
+    const [callDuration] = await calls
+      .aggregate<{ avgDuration: number }>([
+        { $match: { created_at: { $gte: sevenDaysAgo } } },
+        { $group: { _id: null, avgDuration: { $avg: { $ifNull: ['$duration', 0] } } } },
+      ])
+      .toArray()
 
-    const avgDuration = recentCalls.length > 0
-      ? Math.round(recentCalls.reduce((sum, c) => sum + (c.duration || 0), 0) / recentCalls.length)
-      : 0
+    const avgDuration = Math.round(callDuration?.avgDuration || 0)
 
     return NextResponse.json({
       success: true,

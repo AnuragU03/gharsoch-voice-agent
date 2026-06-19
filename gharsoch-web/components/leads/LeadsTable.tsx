@@ -40,6 +40,9 @@ type SortDir = 'asc' | 'desc'
 type Props = {
   leads: SerializedLead[]
   onRowClick: (lead: SerializedLead) => void
+  selected?: Set<string>
+  onToggleSelect?: (id: string) => void
+  onToggleSelectAll?: () => void
 }
 
 // Format helpers
@@ -89,7 +92,7 @@ function statusBadgeVariant(status: string): 'default' | 'secondary' | 'outline'
   return 'secondary'
 }
 
-export function LeadsTable({ leads, onRowClick }: Props) {
+export function LeadsTable({ leads, onRowClick, selected, onToggleSelect, onToggleSelectAll }: Props) {
   const [sortKey, setSortKey] = useState<SortKey>('next_follow_up_date')
   const [sortDir, setSortDir] = useState<SortDir>('asc')
 
@@ -157,6 +160,17 @@ export function LeadsTable({ leads, onRowClick }: Props) {
       <Table>
         <TableHeader>
           <TableRow>
+            {onToggleSelect && (
+              <TableHead className="w-10 text-center">
+                <input
+                  type="checkbox"
+                  checked={leads.length > 0 && leads.every(l => selected?.has(l._id))}
+                  onChange={() => onToggleSelectAll?.()}
+                  className="h-4 w-4 rounded border-gray-300 accent-accent cursor-pointer"
+                  title="Select all"
+                />
+              </TableHead>
+            )}
             <TableHead className="w-10"></TableHead>
             <TableHead
               className="cursor-pointer select-none"
@@ -220,9 +234,19 @@ export function LeadsTable({ leads, onRowClick }: Props) {
             return (
               <TableRow
                 key={lead._id}
-                className="cursor-pointer hover:bg-muted/40"
+                className={`cursor-pointer hover:bg-muted/40 ${selected?.has(lead._id) ? 'bg-accent/5' : ''}`}
                 onClick={() => onRowClick(lead)}
               >
+                {onToggleSelect && (
+                  <TableCell className="py-2 text-center" onClick={(e) => e.stopPropagation()}>
+                    <input
+                      type="checkbox"
+                      checked={selected?.has(lead._id) || false}
+                      onChange={() => onToggleSelect(lead._id)}
+                      className="h-4 w-4 rounded border-gray-300 accent-accent cursor-pointer"
+                    />
+                  </TableCell>
+                )}
                 <TableCell className="py-2">
                   <div className="flex items-center gap-1">
                     <span

@@ -1,10 +1,9 @@
-import clientPromise from '@/lib/mongodb'
+import { getCollection } from '@/lib/mongodb'
 import { DEFAULT_LEAD } from '@/models/Lead'
 import type { Lead } from '@/models/Lead'
 import { ObjectId } from 'mongodb'
 import { applyLeadAliases, normalizeLeadWrite } from './leadFieldAliases'
 
-const DB_NAME = process.env.MONGODB_DB || 'test'
 const COLLECTION = 'leads'
 
 export type LeadPipelineStage = 'new' | 'contacted' | 'site_visit' | 'negotiation' | 'closed'
@@ -100,14 +99,9 @@ function normalizeStage(lead: any): LeadPipelineStage {
   return 'new'
 }
 
-async function getCollection() {
-  const client = await clientPromise
-  return client.db(DB_NAME).collection<Lead>(COLLECTION)
-}
-
 export const leadService = {
   async listByStage(): Promise<Record<LeadPipelineStage, SerializedLead[]>> {
-    const collection = await getCollection()
+    const collection = await getCollection<Lead>(COLLECTION)
     const leads = (await collection.find({ is_deleted: { $ne: true } }).toArray()).sort(byRecentTimestamp)
 
     const grouped: Record<LeadPipelineStage, SerializedLead[]> = {
@@ -126,39 +120,93 @@ export const leadService = {
   },
 
   async listAll(): Promise<SerializedLead[]> {
-    const collection = await getCollection()
+    const collection = await getCollection<Lead>(COLLECTION)
     const leads = (await collection
       .find({ is_deleted: { $ne: true } })
+      .sort({ next_follow_up_date: 1, updated_at: -1, created_at: -1 })
       .toArray()).sort(byNextFollowUpThenRecent)
     return leads.map(serializeLead)
   },
 
   async getStats(): Promise<LeadPipelineStats> {
-    const collection = await getCollection()
-    const leads = await collection.find({ is_deleted: { $ne: true } }).toArray()
-    const total = leads.length
-    const hot = leads.filter((lead) => String((lead as any).interest_level || '').toLowerCase() === 'hot').length
-    const warm = leads.filter((lead) => String((lead as any).interest_level || '').toLowerCase() === 'warm').length
-    const cold = leads.filter((lead) => String((lead as any).interest_level || '').toLowerCase() === 'cold').length
-    const dnc = leads.filter((lead) => (lead as any).dnd_status === true).length
-    const converted = leads.filter((lead) => {
-      const score = Number((lead as any).lead_score || 0)
-      const qualification = String((lead as any).qualification_status || '').toLowerCase()
-      return score > 0 || ['qualified', 'matched'].includes(qualification)
-    }).length
+    const collection = await getCollection<Lead>(COLLECTION)
+    const [summary] = await collection
+      .aggregate<{
+        total: number
+        hot: number
+        warm: number
+        cold: number
+        dnc: number
+        converted: number
+      }>([
+        { $match: { is_deleted: { $ne: true } } },
+        {
+          $group: {
+            _id: null,
+            total: { $sum: 1 },
+            hot: { $sum: { $cond: [{ $eq: ['$interest_level', 'hot'] }, 1, 0] } },
+            warm: { $sum: { $cond: [{ $eq: ['$interest_level', 'warm'] }, 1, 0] } },
+            cold: { $sum: { $cond: [{ $eq: ['$interest_level', 'cold'] }, 1, 0] } },
+            dnc: { $sum: { $cond: [{ $eq: ['$dnd_status', true] }, 1, 0] } },
+            converted: {
+              $sum: {
+                $cond: [
+                  {
+                    $or: [
+                      { $gt: [{ $ifNull: ['$lead_score', 0] }, 0] },
+                      { $in: ['$qualification_status', ['qualified', 'matched']] },
+                    ],
+                  },
+                  1,
+                  0,
+                ],
+              },
+            },
+          },
+        },
+      ])
+      .toArray()
+
+    const total = summary?.total || 0
+    const converted = summary?.converted || 0
 
     return {
       total,
-      hot,
-      warm,
-      cold,
-      dnc,
+      hot: summary?.hot || 0,
+      warm: summary?.warm || 0,
+      cold: summary?.cold || 0,
+      dnc: summary?.dnc || 0,
       conversionPct: total === 0 ? 0 : Math.round((converted / total) * 100),
     }
   },
 
+  async getWorkspaceData(): Promise<{
+    allLeads: SerializedLead[]
+    initialColumns: Record<LeadPipelineStage, SerializedLead[]>
+    stats: LeadPipelineStats
+  }> {
+    const [allLeads, stats] = await Promise.all([
+      this.listAll(),
+      this.getStats(),
+    ])
+
+    const initialColumns: Record<LeadPipelineStage, SerializedLead[]> = {
+      new: [],
+      contacted: [],
+      site_visit: [],
+      negotiation: [],
+      closed: [],
+    }
+
+    for (const lead of [...allLeads].sort(byRecentTimestamp)) {
+      initialColumns[normalizeStage(lead)].push(lead)
+    }
+
+    return { allLeads, initialColumns, stats }
+  },
+
   async moveToStage(leadId: string, newStage: LeadPipelineStage) {
-    const collection = await getCollection()
+    const collection = await getCollection<Lead>(COLLECTION)
     const _id = new ObjectId(leadId)
     await collection.updateOne(
       { _id },
@@ -172,7 +220,7 @@ export const leadService = {
   },
 
   async getById(leadId: string): Promise<SerializedLead | null> {
-    const collection = await getCollection()
+    const collection = await getCollection<Lead>(COLLECTION)
     let lead: any = null
 
     // Try ObjectId lookup first (standard documents)
@@ -192,7 +240,7 @@ export const leadService = {
   },
 
   async update(leadId: string, brokerId: string, patch: Partial<Lead>): Promise<boolean> {
-    const collection = await getCollection()
+    const collection = await getCollection<Lead>(COLLECTION)
     const _id = new ObjectId(leadId)
     
     // Convert aliased writes (dnd_status, source) if passed
@@ -253,7 +301,7 @@ export async function createLead(input: CreateLeadInput): Promise<CreateLeadResu
   // G1: normalize Myra field names (dnc_flag → dnd_status, lead_source → source)
   const normalizedInput = normalizeLeadWrite(input) as CreateLeadInput;
 
-  const leads = await getCollection();
+  const leads = await getCollection<Lead>(COLLECTION);
   const normalizedPhone = (normalizedInput.phone || '').replace(/[^0-9+]/g, '');
   const normalizedLocation = (normalizedInput.location_pref || '').trim();
 

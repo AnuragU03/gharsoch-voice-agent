@@ -4,11 +4,7 @@ import { leadService } from '@/lib/services/leadService'
 export const dynamic = 'force-dynamic'
 
 export default async function LeadsPage() {
-  const [allLeads, initialColumns, stats] = await Promise.all([
-    leadService.listAll(),
-    leadService.listByStage(),
-    leadService.getStats(),
-  ])
+  const { allLeads, initialColumns, stats } = await leadService.getWorkspaceData()
 
   return (
     <LeadsWorkspace

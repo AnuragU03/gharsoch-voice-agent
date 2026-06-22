@@ -198,14 +198,15 @@ async function checkDndLocal(phone: string): Promise<boolean> {
     const leads = await getCollection('leads')
     const normalized = normalizePhone(phone)
 
-    // Check against both the raw phone and normalized format
-    const dndLead = await leads.findOne({
-      $or: [
-        { phone, dnd_status: true },
-        { phone: { $regex: `${normalized}$` }, dnd_status: true },
-      ],
-    })
+    // Guard: an empty/too-short normalized number would make the regex `$` match
+    // EVERY phone, so the first DND lead in the DB would falsely block an unrelated
+    // (or malformed) number. Only do the suffix match for a real 10-digit number.
+    const or: any[] = []
+    if (phone) or.push({ phone, dnd_status: true })
+    if (normalized.length >= 10) or.push({ phone: { $regex: `${normalized}$` }, dnd_status: true })
+    if (or.length === 0) return false
 
+    const dndLead = await leads.findOne({ $or: or })
     return Boolean(dndLead)
   } catch (err) {
     console.warn('[DND-SCRUB] Local DB check failed:', err instanceof Error ? err.message : err)

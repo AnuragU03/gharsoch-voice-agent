@@ -33,11 +33,12 @@ function isDateSane(d: Date): boolean {
 }
 
 function parseDateTime(args: Record<string, any>): Date | null {
-  if (args.scheduled_at) {
-    const d = new Date(args.scheduled_at)
-    if (!Number.isNaN(d.getTime()) && d > new Date() && isDateSane(d)) return d
-  }
-
+  // NOTE: we deliberately do NOT trust args.scheduled_at first. The LLM frequently
+  // gets the absolute datetime wrong — wrong weekday math (e.g. "Saturday" → a
+  // Wednesday date) and emits a UTC 'Z' time for what the customer meant in IST
+  // (10 AM → 10:00Z → 3:30 PM IST). The structured preferred_date + preferred_time
+  // path below computes the correct next weekday AND applies the time in IST, so it
+  // wins. scheduled_at is only used as a fallback when there's no preferred_date.
   const preferredDate = args.preferred_date || args.date
   const preferredTime = String(args.preferred_time || args.time || '11:00')
   let baseDate: Date | null = null
@@ -83,6 +84,13 @@ function parseDateTime(args: Record<string, any>): Date | null {
     const isHours = relativeMatch[2].toLowerCase().startsWith('h')
     const futureDate = new Date(Date.now() + amount * (isHours ? 60 : 1) * 60 * 1000)
     return isDateSane(futureDate) ? futureDate : null
+  }
+
+  // Fallback only: trust the LLM's absolute scheduled_at when no structured
+  // preferred_date was given (see note at top of function).
+  if (!baseDate && args.scheduled_at) {
+    const d = new Date(args.scheduled_at)
+    if (!Number.isNaN(d.getTime()) && d > new Date() && isDateSane(d)) return d
   }
 
   if (!baseDate && args.slot_chosen) {

@@ -269,45 +269,32 @@ export default defineAgent({
 
     sessionRef = session
 
-    // WebRTC test transport: the "customer" is a human clicking a browser link,
-    // so wait for them to actually join before starting the session, instead
-    // of talking to an empty room like the SIP path (where the callee is already
-    // bridged in when the agent joins).
+    // OUTBOUND (webrtc browser OR sip phone): the agent is dispatched into the room
+    // when it's CREATED — before the customer/callee is actually connected. So we must
+    // wait for the remote participant to JOIN before greeting; otherwise the greeting
+    // plays into a not-yet-answered call and the line is silent (the SIP bug).
+    //  - webrtc: a human clicks the browser link (wait up to 4 min)
+    //  - sip:    the callee answers after ringing (wait up to the ring timeout ~60s)
+    // Inbound is already handled by prepareInboundCall (the caller is present).
     const isWebrtc = String(metadata.transport || '').toLowerCase() === 'webrtc' || roomName.startsWith('web-')
-    if (isWebrtc) {
-      console.log(`[voice-agent] webrtc room — waiting for the customer to join ${roomName}…`)
+    if (!isInbound) {
+      const label = isWebrtc ? 'webrtc (browser)' : 'sip (callee)'
+      const timeoutMs = isWebrtc ? 240_000 : 60_000
+      console.log(`[voice-agent] ${label} — waiting for remote to join ${roomName}…`)
       const waitStart = Date.now()
-      while ((ctx.room.remoteParticipants?.size ?? 0) === 0 && Date.now() - waitStart < 240_000) {
+      while ((ctx.room.remoteParticipants?.size ?? 0) === 0 && Date.now() - waitStart < timeoutMs) {
         if (disconnecting) return
-        await sleep(1000)
+        await sleep(500)
       }
       if ((ctx.room.remoteParticipants?.size ?? 0) === 0) {
-        console.log('[voice-agent] nobody joined the webrtc room within 4 min — closing')
+        console.log(`[voice-agent] no one joined ${roomName} within ${Math.round(timeoutMs / 1000)}s — closing`)
         hangup(0)
         return
       }
-      console.log('[voice-agent] customer joined — waiting for audio track…')
-
-      // Wait until the customer actually publishes their microphone track (up to 30s).
-      // The participant object appears first; the audio track is published shortly after
-      // the browser grants mic permission. Starting the session before the track is
-      // subscribed causes the STT/VAD pipeline to miss all customer speech.
-      const trackWaitStart = Date.now()
-      let trackReady = false
-      while (!trackReady && Date.now() - trackWaitStart < 30_000) {
-        if (disconnecting) return
-        const participants = Array.from((ctx.room.remoteParticipants as Map<string, any>).values())
-        for (const p of participants) {
-          const tracks = p.trackPublications
-          if (tracks && (tracks instanceof Map ? tracks.size > 0 : Object.keys(tracks).length > 0)) {
-            trackReady = true
-            break
-          }
-        }
-        if (!trackReady) await sleep(500)
-      }
-      console.log(`[voice-agent] audio track ${trackReady ? 'ready' : 'timed out — proceeding anyway'} — greeting`)
-      await sleep(500) // small buffer after track ready before starting session
+      console.log('[voice-agent] remote joined — starting session')
+      // Brief settle so the audio bridge (SIP) / track (webrtc) is up before we greet.
+      // The AgentSession auto-subscribes to the participant's audio, so no track poll needed.
+      await sleep(800)
     }
 
     await session.start({ agent, room: ctx.room })

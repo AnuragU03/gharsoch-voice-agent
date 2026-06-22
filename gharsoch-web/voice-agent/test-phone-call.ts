@@ -59,11 +59,15 @@ async function main() {
     console.log('\n✓ WebRTC test call ready. Open this in your browser, allow the mic, and talk to the agent:')
     console.log('\n' + result.joinUrl)
     console.log('\n(The worker must be running: npm run voice:agent — it waits up to 4 min for you to join.)')
-  } else if (result.success && wait) {
+  } else if (result.success && (result.status === 'in-progress' || result.status === 'answered')) {
     console.log(`\n✓ ANSWERED — the call connected. Room: ${result.roomName}`)
   } else if (result.success) {
-    console.log(`\n✓ Dialing handed to carrier. Your phone should ring shortly. Room: ${result.roomName}`)
-    console.log('  (Add --wait to see whether the carrier actually accepts the call.)')
+    // status 'dialing' means LiveKit handed the INVITE to the SIP provider and it
+    // was accepted — but that is NOT the same as the phone ringing/answering. If it
+    // doesn't ring, the PSTN leg failed at the provider; check the provider's call logs.
+    console.log(`\n→ Dial handed to Plivo (status: ${result.status}). If your phone doesn't ring,`)
+    console.log('  the PSTN leg failed at Plivo — check Plivo Console → Logs → Call Logs for the reason')
+    console.log('  (free trial only calls VERIFIED numbers). Room:', result.roomName)
   } else {
     console.log(`\n✗ Not connected: ${result.status} — ${result.error}`)
   }

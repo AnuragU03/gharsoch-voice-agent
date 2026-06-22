@@ -18,13 +18,14 @@
  */
 import 'dotenv/config'
 import { triggerOutboundCall } from '@/lib/voiceRuntime'
+import { getCollection } from '@/lib/mongodb'
 
 async function main() {
   const args = process.argv.slice(2)
   const wait = args.includes('--wait')
   const positional = args.filter((a) => a !== '--wait')
   const customerPhone = positional[0]
-  const customerName = positional[1] || 'Test Customer'
+  let customerName = positional[1] || 'Test Customer'
   const callType = positional[2] || 'reengage'
 
   if (!customerPhone) {
@@ -37,17 +38,45 @@ async function main() {
     process.exit(1)
   }
 
+  // Resolve a lead by phone so the in-call tools (book_appointment, check_availability)
+  // have lead_id + broker_id. Without a lead, those tools throw "Could not resolve
+  // lead/broker context" and no appointment can be booked. A real app-triggered
+  // warm/cold call always carries this; this makes the CLI test match.
+  let leadId: string | undefined
+  let brokerId: string | undefined
+  try {
+    const last10 = customerPhone.replace(/\D/g, '').slice(-10)
+    const leads = await getCollection('leads')
+    const lead = last10
+      ? await leads.findOne({ phone: { $regex: `${last10}$` }, is_deleted: { $ne: true } })
+      : null
+    if (lead) {
+      leadId = String(lead._id)
+      brokerId = lead.broker_id ? String(lead.broker_id) : undefined
+      customerName = lead.name || customerName
+      console.log(`Matched lead "${lead.name}" (${leadId})${brokerId ? ' broker ' + brokerId : ' — NO broker_id, booking may fail'}`)
+    } else {
+      console.log('⚠ No lead found for this number — booking tools will fail (no lead context).')
+      console.log('  Create a lead with this phone (with a broker), or test from the app, to book appointments.')
+    }
+  } catch (e) {
+    console.log('lead lookup failed (continuing without lead context):', (e as Error).message)
+  }
+
   console.log(`Dialing ${customerPhone} (${customerName}) as call_type=${callType}${wait ? ' [waiting for answer/rejection]' : ''} …`)
   const result = await triggerOutboundCall(
     {
       customerPhone,
       customerName,
       callType,
+      leadId,
       metadata: {
         customer_name: customerName,
         customer_phone: customerPhone,
         call_purpose: callType,
         call_type: callType,
+        ...(leadId ? { lead_id: leadId } : {}),
+        ...(brokerId ? { broker_id: brokerId } : {}),
       },
     },
     { waitUntilAnswered: wait }

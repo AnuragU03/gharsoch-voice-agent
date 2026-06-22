@@ -15,12 +15,13 @@ import { ArrowUpDown, ArrowUp, ArrowDown, Phone, Ban, MoreHorizontal } from 'luc
 import type { SerializedLead } from '@/lib/services/leadService'
 import { decideLeadOwner, type LeadOwner } from '@/lib/orchestrator/rules'
 
+// Soft, low-saturation tints that sit on the warm/cream theme (not loud pastels).
 const OWNER_BADGES: Record<LeadOwner, { label: string; className: string }> = {
-  matchmaker: { label: 'Matchmaker', className: 'bg-blue-100 text-blue-800 border-blue-200' },
-  dead_lead_reengager: { label: 'Re-engager', className: 'bg-purple-100 text-purple-800 border-purple-200' },
-  follow_up_agent: { label: 'Follow-up', className: 'bg-amber-100 text-amber-800 border-amber-200' },
-  appointment_guardian: { label: 'Guardian', className: 'bg-emerald-100 text-emerald-800 border-emerald-200' },
-  manual_broker: { label: 'Broker', className: 'bg-slate-100 text-slate-700 border-slate-200' },
+  matchmaker: { label: 'Matchmaker', className: 'bg-blue-50 text-blue-700 border-blue-100' },
+  dead_lead_reengager: { label: 'Re-engager', className: 'bg-violet-50 text-violet-700 border-violet-100' },
+  follow_up_agent: { label: 'Follow-up', className: 'bg-amber-50 text-amber-700 border-amber-100' },
+  appointment_guardian: { label: 'Guardian', className: 'bg-emerald-50 text-emerald-700 border-emerald-100' },
+  manual_broker: { label: 'Broker', className: 'bg-muted text-muted-foreground border-border' },
   none: { label: '—', className: 'bg-muted text-muted-foreground border-transparent' },
 }
 

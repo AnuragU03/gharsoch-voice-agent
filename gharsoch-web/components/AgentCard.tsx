@@ -444,7 +444,7 @@ export function AgentCard({
                 <div className="match-pair">{row.pair}</div>
                 {row.meta ? <div className="match-meta">{row.meta}</div> : null}
                 {row.rationale ? <div className="match-rationale">{row.rationale}</div> : null}
-                {row.vapiCallId ? <span className="vapi-link">Vapi call · {row.vapiCallId}</span> : null}
+                {row.vapiCallId ? <span className="vapi-link">Voice call · {row.vapiCallId}</span> : null}
               </div>
               <div>
                 {typeof row.score === 'number' ? (

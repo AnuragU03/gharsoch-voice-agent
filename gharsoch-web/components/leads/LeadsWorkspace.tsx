@@ -125,18 +125,21 @@ export function LeadsWorkspace({ allLeads, initialColumns, stats }: Props) {
   const filteredLeads = useMemo(() => {
     let result = allLeads
 
-    // Callable view: only cold leads + due follow-ups (what the agent will dial).
-    // "Show All" reveals the full CRM book (contacted, booked, dnd, etc.)
+    // Callable view: every lead the agent could dial now — i.e. NOT on DNC and NOT
+    // in a terminal/booked state. new / contacted / warm / hot / cold are all
+    // callable; follow_ups only when they're actually due. "Show All" additionally
+    // reveals DNC + closed/lost/booked leads (the full CRM book).
     if (!showAllLeads) {
       const now = Date.now()
+      const NOT_CALLABLE = ['closed', 'lost', 'not_interested', 'wrong_number', 'booked']
       result = result.filter((l) => {
         if (l.dnd_status) return false
-        if (l.status === 'cold') return true
+        if (NOT_CALLABLE.includes(l.status)) return false
         if (l.status === 'follow_up') {
           const due = l.next_follow_up_date ? new Date(l.next_follow_up_date).getTime() : 0
           return due <= now
         }
-        return false
+        return true
       })
     }
 

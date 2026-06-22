@@ -302,8 +302,13 @@ export default defineAgent({
     const callStart = Date.now()
     await markCallActive(roomName)
 
-    // ── Audio recording ───────────────────────────────────────────────────
-    const recorder = new CallRecorder(roomName)
+    // ── Audio recording (opt-in) ──────────────────────────────────────────
+    // The local WAV recorder taps the customer mic via a SECOND AudioStream on the
+    // same track; with concurrent calls that extra per-call processing degrades audio
+    // (stutter) on a single machine. OFF by default; production recording uses LiveKit
+    // Egress (lib/voiceRecording). Enable locally with VOICE_LOCAL_RECORDING=true.
+    const localRecordingEnabled = String(process.env.VOICE_LOCAL_RECORDING).toLowerCase() === 'true'
+    const recorder = localRecordingEnabled ? new CallRecorder(roomName) : null
 
     // Agent speaks first — DETERMINISTIC greeting via say() (no LLM, no tools on
     // turn 1). The model only engages once the customer actually replies, which
@@ -378,24 +383,26 @@ export default defineAgent({
     // so we record the customer side via TrackSubscribed + the agent side via
     // the ConversationItemAdded text (transcript). Full mixed recording requires
     // LiveKit Egress (production). For local dev, the WAV contains customer audio only.
-    try {
-      const { AudioStream, RoomEvent } = await import('@livekit/rtc-node')
-      ctx.room.on(RoomEvent.TrackSubscribed, (track: any) => {
-        if (track.kind !== 1) return // 1 = AUDIO
-        const audioStream = new AudioStream(track, { sampleRate: 24000, numChannels: 1 })
-        void (async () => {
-          try {
-            for await (const frame of audioStream as any) {
-              if (disconnecting) break
-              if (frame?.data) recorder.pushFrame(frame.data)
+    if (localRecordingEnabled && recorder) {
+      try {
+        const { AudioStream, RoomEvent } = await import('@livekit/rtc-node')
+        ctx.room.on(RoomEvent.TrackSubscribed, (track: any) => {
+          if (track.kind !== 1) return // 1 = AUDIO
+          const audioStream = new AudioStream(track, { sampleRate: 24000, numChannels: 1 })
+          void (async () => {
+            try {
+              for await (const frame of audioStream as any) {
+                if (disconnecting) break
+                if (frame?.data) recorder.pushFrame(frame.data)
+              }
+            } catch {
+              // Stream closed — normal on disconnect
             }
-          } catch {
-            // Stream closed — normal on disconnect
-          }
-        })()
-      })
-    } catch (err) {
-      console.warn('[voice-agent] audio recording setup failed (non-fatal):', (err as Error).message)
+          })()
+        })
+      } catch (err) {
+        console.warn('[voice-agent] audio recording setup failed (non-fatal):', (err as Error).message)
+      }
     }
 
     // ── Silence / user-away handling ──────────────────────────────────────
@@ -472,9 +479,9 @@ export default defineAgent({
       const durationSeconds = (Date.now() - callStart) / 1000
       await finalizeCall(roomName, durationSeconds)
 
-      // Save audio recording to local file
+      // Save audio recording to local file (only when local recording is enabled)
       try {
-        const audioPath = recorder.finalize()
+        const audioPath = recorder?.finalize()
         if (audioPath) {
           // Update call record with the local recording path
           const calls = await import('@/lib/mongodb').then(m => m.getCollection('calls'))

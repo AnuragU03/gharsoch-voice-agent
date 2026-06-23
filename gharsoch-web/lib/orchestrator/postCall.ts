@@ -76,6 +76,23 @@ export async function reconcilePostCall(callId: string): Promise<ReconcileResult
   const outcome = String(call.call_outcome || '')
   const { patch, note } = applyCallOutcome(outcome, call, lead)
 
+  // Enrich the lead profile from the transcript — auto-fill budget / property type /
+  // area / timeline / intent from what the customer actually said. Critical for warm
+  // leads added with only name + phone: the call BUILDS their CRM record. Only fills
+  // fields the lead is still missing (broker-entered data always wins); never throws.
+  let enriched: string[] = []
+  if (call.transcript && String(call.transcript).trim().length >= 40) {
+    try {
+      const { extractLeadProfileFromTranscript, mergeMissingProfile } = await import('@/lib/services/leadEnrichmentService')
+      const extracted = await extractLeadProfileFromTranscript(String(call.transcript))
+      const enrichPatch = mergeMissingProfile(lead, extracted)
+      Object.assign(patch, enrichPatch)
+      enriched = Object.keys(enrichPatch)
+    } catch (err) {
+      console.error('[post-call] transcript enrichment skipped:', (err as Error).message)
+    }
+  }
+
   await leads.updateOne({ _id: lead._id }, { $set: patch })
 
   const summary = String(call.call_summary || '').slice(0, 300)

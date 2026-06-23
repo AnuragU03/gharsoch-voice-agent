@@ -29,37 +29,55 @@ export async function runClientLeadConverter(clientId: string): Promise<{ runId:
         }
       }
 
-      // GPT-4o lead-score — readiness signal only, NOT a completeness gate.
-      await ctx.think('decision', 'Calling gpt-4o for lead scoring (cold-call model)')
-      const gptResult = await ctx.openai.chat({
-        model: 'gpt-4o',
-        response_format: { type: 'json_object' },
-        messages: [
-          {
-            role: 'system',
-            content:
-              'You score a real-estate lead for a COLD-CALL CRM where an AI agent will phone the person to collect any missing details (budget, timeline, exact requirement). ' +
-              'Therefore missing budget/timeline/notes is EXPECTED and must NOT lower the score much — the call exists to gather them. ' +
-              'Score 0-100 on genuine intent + contactability: a real person with a phone and any property interest (buy/rent, a config like 1BHK, or an area) scores 55-80. ' +
-              'Score below 40 (qualified=false) ONLY for genuinely unusable records: obvious test/spam/junk data, gibberish names, or an explicit "not interested / do not contact". ' +
-              'Return JSON {score:number, rationale:string, qualified:boolean}. qualified=true when score >= 40.',
-          },
-          { role: 'user', content: JSON.stringify(client) },
-        ],
-      })
-      const parsed = JSON.parse(gptResult.content)
-      // Belt-and-suspenders: respect score>=40 even if the model sets qualified inconsistently.
-      const isQualified = parsed.qualified === true || (typeof parsed.score === 'number' && parsed.score >= 40)
+      // WARM leads are relationship contacts (broker's own book), NOT cold prospects.
+      // They must NOT be scored/qualified like a cold lead — the warm call is a generic
+      // reconnect, not a qualification call. Skip the cold-call GPT scoring entirely and
+      // route straight to the warm re-engagement playbook. (warm = explicit flag OR the
+      // broker_warm_list source.)
+      const isWarm = client.is_warm_lead === true || client.source === 'broker_warm_list'
 
-      if (!isQualified) {
-        await ctx.db.updateOne('clients', { _id: client._id }, { $set: { conversion_status: 'rejected', conversion_reason: parsed.rationale, lead_score: parsed.score, updated_at: new Date() } })
-        await ctx.act('client_rejected', 'Failed qualification', { parameters: { client_id: clientId, score: parsed.score } })
-        return { 
-          rejected: true, 
-          reason: parsed.rationale, 
-          score: parsed.score,
-          summary: parsed.rationale,
-          lead_details: [{ lead_name: client.name, status: 'rejected', recommendation: parsed.rationale }]
+      let parsed: { score: number | null; rationale: string; qualified: boolean }
+
+      if (isWarm) {
+        await ctx.think('decision', 'Warm relationship lead → skipping cold-call scoring; routing to Re-engager')
+        parsed = {
+          score: null,
+          rationale: 'Warm relationship lead — generic re-engagement, not cold-scored.',
+          qualified: true,
+        }
+      } else {
+        // GPT-4o lead-score — readiness signal only, NOT a completeness gate.
+        await ctx.think('decision', 'Calling gpt-4o for lead scoring (cold-call model)')
+        const gptResult = await ctx.openai.chat({
+          model: 'gpt-4o',
+          response_format: { type: 'json_object' },
+          messages: [
+            {
+              role: 'system',
+              content:
+                'You score a real-estate lead for a COLD-CALL CRM where an AI agent will phone the person to collect any missing details (budget, timeline, exact requirement). ' +
+                'Therefore missing budget/timeline/notes is EXPECTED and must NOT lower the score much — the call exists to gather them. ' +
+                'Score 0-100 on genuine intent + contactability: a real person with a phone and any property interest (buy/rent, a config like 1BHK, or an area) scores 55-80. ' +
+                'Score below 40 (qualified=false) ONLY for genuinely unusable records: obvious test/spam/junk data, gibberish names, or an explicit "not interested / do not contact". ' +
+                'Return JSON {score:number, rationale:string, qualified:boolean}. qualified=true when score >= 40.',
+            },
+            { role: 'user', content: JSON.stringify(client) },
+          ],
+        })
+        parsed = JSON.parse(gptResult.content)
+        // Belt-and-suspenders: respect score>=40 even if the model sets qualified inconsistently.
+        const isQualified = parsed.qualified === true || (typeof parsed.score === 'number' && parsed.score >= 40)
+
+        if (!isQualified) {
+          await ctx.db.updateOne('clients', { _id: client._id }, { $set: { conversion_status: 'rejected', conversion_reason: parsed.rationale, lead_score: parsed.score, updated_at: new Date() } })
+          await ctx.act('client_rejected', 'Failed qualification', { parameters: { client_id: clientId, score: parsed.score } })
+          return {
+            rejected: true,
+            reason: parsed.rationale,
+            score: parsed.score ?? undefined,
+            summary: parsed.rationale,
+            lead_details: [{ lead_name: client.name, status: 'rejected', recommendation: parsed.rationale }]
+          }
         }
       }
 
@@ -84,12 +102,13 @@ export async function runClientLeadConverter(clientId: string): Promise<{ runId:
         ...(client.min_carpet_sqft != null ? { min_carpet_sqft: client.min_carpet_sqft } : {}),
         ...(client.facing_pref ? { facing_pref: client.facing_pref } : {}),
         ...(client.area_reason ? { area_reason: client.area_reason } : {}),
-        ...(client.is_warm_lead ? { is_warm_lead: true } : {}),
+        ...(isWarm ? { is_warm_lead: true } : {}),
         source: client.source ?? 'client_converter',
-        interest_level: parsed.score >= 75 ? 'hot' : parsed.score >= 60 ? 'warm' : 'cold',
-        lead_score: parsed.score,
+        // Warm leads aren't cold-scored: label 'warm' and write NO numeric lead_score.
+        interest_level: isWarm ? 'warm' : ((parsed.score ?? 0) >= 75 ? 'hot' : (parsed.score ?? 0) >= 60 ? 'warm' : 'cold'),
+        ...(typeof parsed.score === 'number' ? { lead_score: parsed.score } : {}),
         qualification_rationale: parsed.rationale,
-        qualification_status: 'pending',
+        qualification_status: isWarm ? 'not_required' : 'pending',
         status: 'new',
         dnd_status: false,
         // G7: forward engagement fields — triggers re-engage call via leadService.create
@@ -109,7 +128,7 @@ export async function runClientLeadConverter(clientId: string): Promise<{ runId:
 
       const leadId = result.lead_id as ObjectId
 
-      await ctx.db.updateOne('clients', { _id: client._id }, { $set: { conversion_status: 'converted', lead_id: leadId, lead_score: parsed.score, updated_at: new Date() } })
+      await ctx.db.updateOne('clients', { _id: client._id }, { $set: { conversion_status: 'converted', lead_id: leadId, ...(typeof parsed.score === 'number' ? { lead_score: parsed.score } : {}), updated_at: new Date() } })
       await ctx.act('lead_created', 'Lead qualified and created', { parameters: { lead_id: leadId.toString(), client_id: clientId, score: parsed.score } })
 
       console.log(`[clientLeadConverter] Converted client ${client._id} → lead ${leadId}`)
@@ -118,7 +137,7 @@ export async function runClientLeadConverter(clientId: string): Promise<{ runId:
       if (client.last_visit_type) {
         console.log(`[clientLeadConverter] Re-engager will auto-fire via leadService.create() hook`)
         console.log(`[clientLeadConverter] Matchmaker will skip for 4hrs due to reengage gate`)
-      } else if (client.is_warm_lead) {
+      } else if (isWarm) {
         // Warm relationship, no visit history → generic warm re-engage call, NOT
         // cold matchmaker prospecting. Gated by the auto_fire_warm_calls setting:
         // when off, the lead waits for the daily re-engage cron / manual Start Call.
@@ -139,17 +158,22 @@ export async function runClientLeadConverter(clientId: string): Promise<{ runId:
         // decides whether the matchmaker dials now or nurture keeps it.
         try {
           const { dispatchEvent } = await import('@/lib/orchestrator')
-          dispatchEvent({ type: 'lead.qualified', leadId: leadId.toString(), score: parsed.score })
+          dispatchEvent({ type: 'lead.qualified', leadId: leadId.toString(), score: parsed.score ?? 0 })
         } catch (err) {
           console.error('[clientLeadConverter] lead.qualified dispatch failed:', (err as Error).message)
         }
       }
 
-      await ctx.think('result_analysis', `Converted client ${client.name} → lead ${leadId} with score ${parsed.score}. Routed via orchestrator lead.qualified (confidence gate).`)
+      await ctx.think(
+        'result_analysis',
+        isWarm
+          ? `Converted warm client ${client.name} → lead ${leadId} (not scored). Routed to the Re-engager for a generic warm call.`
+          : `Converted client ${client.name} → lead ${leadId} with score ${parsed.score}. Routed via orchestrator lead.qualified (confidence gate).`
+      )
 
-      return { 
-        lead_id: leadId.toString(), 
-        score: parsed.score, 
+      return {
+        lead_id: leadId.toString(),
+        score: parsed.score ?? undefined,
         rationale: parsed.rationale,
         summary: parsed.rationale,
         lead_details: [

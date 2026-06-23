@@ -47,14 +47,31 @@ export async function reconcilePostCall(callId: string): Promise<ReconcileResult
   )
   if (claimed.modifiedCount === 0) return { ok: true, reason: 'already_reconciled' }
 
-  const leadId = String(call.lead_id || '')
-  if (!leadId || !ObjectId.isValid(leadId)) {
-    return { ok: true, reason: 'no_lead_attached' }
+  const leads = await getCollection('leads')
+
+  // Resolve the lead. Prefer the attached lead_id; fall back to the call's phone
+  // number when the call was created without one (manual `voice:call`, the browser
+  // test harness, or any path that couldn't match a lead at dial time). Without this
+  // fallback a completed call leaves the lead stuck on its old status — e.g. a
+  // re-engage call that should advance 'new' → 'contacted' never does.
+  let leadId = String(call.lead_id || '')
+  let lead = leadId && ObjectId.isValid(leadId)
+    ? await leads.findOne({ _id: new ObjectId(leadId) })
+    : null
+
+  if (!lead && call.lead_phone) {
+    const last10 = String(call.lead_phone).replace(/\D/g, '').slice(-10)
+    if (last10.length >= 10) {
+      lead = await leads.findOne({ phone: { $regex: `${last10}$` }, is_deleted: { $ne: true } })
+      if (lead) {
+        leadId = String(lead._id)
+        // Backfill the link so Call Review shows the lead and future reconciles are direct.
+        await calls.updateOne({ _id: call._id }, { $set: { lead_id: leadId } })
+      }
+    }
   }
 
-  const leads = await getCollection('leads')
-  const lead = await leads.findOne({ _id: new ObjectId(leadId) })
-  if (!lead) return { ok: true, reason: 'lead_not_found' }
+  if (!lead) return { ok: true, reason: 'no_lead_attached' }
 
   const outcome = String(call.call_outcome || '')
   const { patch, note } = applyCallOutcome(outcome, call, lead)

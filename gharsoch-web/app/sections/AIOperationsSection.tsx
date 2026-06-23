@@ -8,7 +8,6 @@ import { StatStrip } from '@/components/StatStrip'
 import { SystemMap } from '@/components/SystemMap'
 import { LiveActivityFeed } from '@/components/LiveActivityFeed'
 import { CostsTab } from '@/components/CostsTab'
-import { ReengagerPanel } from '@/components/dashboard/ReengagerPanel'
 import { getAgentVisual } from '@/lib/ui/agentVisuals'
 import type {
   AgentDashboardRun,
@@ -232,9 +231,6 @@ export function AIOperationsSection({
                   />
                 )
               })}
-            </div>
-            <div style={{ marginTop: 20 }}>
-              <ReengagerPanel />
             </div>
           </>
         ) : null}

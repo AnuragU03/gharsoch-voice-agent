@@ -15,7 +15,6 @@
 import { runMatchmaker, runMatchmakerForLead } from '@/lib/agents/matchmaker'
 import { runCampaignConductor } from '@/lib/agents/campaignConductor'
 import { runPriceDropNegotiator } from '@/lib/agents/priceDropNegotiator'
-import { runClientLeadConverter } from '@/lib/agents/clientLeadConverter'
 import { runAppointmentGuardian } from '@/lib/agents/appointmentGuardian'
 import { runFollowUpAgent } from '@/lib/agents/followUpAgent'
 import { checkAndFireReengage } from '@/lib/services/reengagerService'
@@ -70,17 +69,9 @@ export interface FleetAgentDef {
 }
 
 export const FLEET: Record<string, FleetAgentDef> = {
-  client_lead_converter: {
-    id: 'client_lead_converter',
-    name: 'Client → Lead Converter',
-    description: 'Qualifies a new client and converts to a lead when score >= threshold.',
-    priority: 50,
-    triggers: ['client.created'],
-    run: (input) => {
-      if (!input.clientId) throw new Error('client_lead_converter requires clientId')
-      return runClientLeadConverter(input.clientId)
-    },
-  },
+  // NOTE: the former `client_lead_converter` agent was folded into a plain
+  // client→lead hook — see convertClientToLead in lib/agents/clientLeadConverter.ts,
+  // invoked directly from the orchestrator's `client.created` handler.
 
   matchmaker: {
     id: 'matchmaker',

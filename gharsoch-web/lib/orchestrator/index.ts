@@ -98,10 +98,18 @@ export function dispatchEvent(event: FleetEvent): DispatchResult {
   }
 
   switch (event.type) {
-    case 'client.created':
-      // Converter qualifies → on success it creates a lead, which emits lead.created.
-      fire('client_lead_converter', { clientId: event.clientId })
+    case 'client.created': {
+      // Folded converter: create the lead directly via a hook (no fleet agent run).
+      // On success it emits lead.created/lead.qualified, which route onward as usual.
+      const clientId = event.clientId
+      queueMicrotask(() => {
+        import('@/lib/agents/clientLeadConverter')
+          .then(({ convertClientToLead }) => convertClientToLead(clientId))
+          .catch((err) => console.error('[orchestrator] convertClientToLead failed:', err?.message || err))
+      })
+      dispatched.push('client_to_lead_hook')
       break
+    }
 
     case 'lead.created':
       // Ownership rules (./rules.ts): visit-history OR warm leads → re-engager

@@ -20,6 +20,14 @@ export interface SendWhatsappInput {
   idempotency_key?: string
   /** Bypass the DNC gate for transactional/compliance messages the customer requested. */
   skip_dnc_check?: boolean
+  /**
+   * Optional pre-approved WhatsApp template. REQUIRED by WhatsApp (and Plivo) for
+   * business-initiated messages sent OUTSIDE the 24h customer-service window — e.g. an
+   * appointment confirmation to someone who hasn't messaged us. When present and
+   * WHATSAPP_MODE='plivo', the template is sent instead of the free-text body.
+   * `components` carries the dynamic variables in the order your approved template expects.
+   */
+  template?: { name: string; language: string; components?: any[] }
 }
 
 export interface SendWhatsappResult {
@@ -27,6 +35,7 @@ export interface SendWhatsappResult {
   log_id: string
   delivery_status: WhatsappDeliveryStatus
   twilio_sid?: string
+  plivo_message_uuid?: string
   error?: string
   /** True when the send was skipped because an identical message already went out. */
   deduped?: boolean
@@ -103,7 +112,50 @@ export const whatsappService = {
     let delivery_status: WhatsappDeliveryStatus = 'dry_run'
     let twilio_sid: string | undefined
     let twilio_response_summary: string | undefined
+    let plivo_message_uuid: string | undefined
     let error: string | undefined
+
+    if (mode === 'plivo') {
+      // Plivo WhatsApp Business API — same Plivo account as the voice trunk.
+      // Endpoint: POST https://api.plivo.com/v1/Account/{auth_id}/Message/ (HTTP Basic).
+      // NOTE: business-initiated messages outside the 24h customer-service window
+      // REQUIRE an approved template (input.template). Free text only lands inside
+      // an open session. See docs/PLIVO_WHATSAPP_SETUP.md.
+      try {
+        const authId = process.env.PLIVO_AUTH_ID
+        const authToken = process.env.PLIVO_AUTH_TOKEN
+        const from = process.env.PLIVO_WHATSAPP_FROM // E.164 WABA number mapped on Plivo
+        if (!authId || !authToken || !from) {
+          throw new Error('PLIVO_AUTH_ID / PLIVO_AUTH_TOKEN / PLIVO_WHATSAPP_FROM missing in env')
+        }
+        const raw = input.to_phone.replace(/^whatsapp:/, '').trim()
+        const dst = raw.startsWith('+') ? raw : `+${raw}`
+
+        const body: Record<string, any> = input.template
+          ? { src: from, dst, type: 'whatsapp', template: input.template }
+          : { src: from, dst, type: 'whatsapp', text: input.message_text }
+
+        const res = await fetch(`https://api.plivo.com/v1/Account/${authId}/Message/`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Basic ${Buffer.from(`${authId}:${authToken}`).toString('base64')}`,
+          },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(15000),
+        })
+        const json: any = await res.json().catch(() => ({}))
+        if (!res.ok) {
+          throw new Error(`Plivo ${res.status}: ${json?.error || JSON.stringify(json).slice(0, 200)}`)
+        }
+        plivo_message_uuid = Array.isArray(json?.message_uuid) ? json.message_uuid[0] : json?.message_uuid
+        twilio_response_summary = `plivo:${plivo_message_uuid || 'queued'}`
+        delivery_status = 'plivo_sent'
+      } catch (err: any) {
+        error = err.message
+        delivery_status = 'plivo_failed'
+      }
+    }
 
     if (mode === 'twilio_sandbox' || mode === 'twilio_production') {
       try {
@@ -151,6 +203,7 @@ export const whatsappService = {
       delivery_status,
       twilio_sid,
       twilio_response_summary,
+      plivo_message_uuid,
       error,
       is_deleted: false,
       created_at: new Date()
@@ -159,10 +212,11 @@ export const whatsappService = {
     const result = await logsCol.insertOne(logEntry)
 
     return {
-      ok: delivery_status === 'dry_run' || delivery_status === 'sandbox_sent' || delivery_status === 'production_sent',
+      ok: delivery_status === 'dry_run' || delivery_status === 'sandbox_sent' || delivery_status === 'production_sent' || delivery_status === 'plivo_sent',
       log_id: result.insertedId.toString(),
       delivery_status,
       twilio_sid,
+      plivo_message_uuid,
       error
     }
   },

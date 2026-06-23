@@ -19,8 +19,7 @@ interface ProfileTabProps {
 
 const OWNER_LABELS: Record<string, string> = {
   appointment_guardian: 'Appointment Guardian',
-  follow_up_agent: 'Follow-Up Agent',
-  dead_lead_reengager: 'Re-engager',
+  warm_followup: 'Warm / Follow-up',
   matchmaker: 'Matchmaker',
   manual_broker: 'Broker (manual)',
   none: 'No agent',

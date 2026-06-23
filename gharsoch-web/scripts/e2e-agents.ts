@@ -95,9 +95,9 @@ async function main() {
   for (const key of Object.keys(ids)) fetched[key] = await leads.findOne({ _id: ids[key] })
 
   check('fresh lead → matchmaker', decideLeadOwner(fetched.fresh).owner === 'matchmaker', decideLeadOwner(fetched.fresh).owner)
-  check('visit-history lead → dead_lead_reengager (R3)', decideLeadOwner(fetched.visit).owner === 'dead_lead_reengager', decideLeadOwner(fetched.visit).owner)
+  check('visit-history lead → warm_followup (R3)', decideLeadOwner(fetched.visit).owner === 'warm_followup', decideLeadOwner(fetched.visit).owner)
   check('visit-history decision injects property context', decideLeadOwner(fetched.visit).injectPropertyContext === true)
-  check('overdue follow-up → follow_up_agent (R2)', decideLeadOwner(fetched.followup).owner === 'follow_up_agent', decideLeadOwner(fetched.followup).owner)
+  check('overdue follow-up → warm_followup (R2)', decideLeadOwner(fetched.followup).owner === 'warm_followup', decideLeadOwner(fetched.followup).owner)
   check('booked lead → appointment_guardian (R1)', decideLeadOwner(fetched.booked).owner === 'appointment_guardian', decideLeadOwner(fetched.booked).owner)
   check('DNC lead → none (R0)', decideLeadOwner(fetched.dnc).owner === 'none', decideLeadOwner(fetched.dnc).owner)
   check('skip-gate lead → none (R4)', decideLeadOwner(fetched.skipgate).owner === 'none', decideLeadOwner(fetched.skipgate).owner)

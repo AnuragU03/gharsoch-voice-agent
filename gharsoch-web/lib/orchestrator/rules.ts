@@ -25,8 +25,8 @@
 export type LeadOwner =
   | 'manual_broker'
   | 'appointment_guardian'
-  | 'follow_up_agent'
-  | 'dead_lead_reengager'
+  // Warm re-engagement and promised-callback follow-ups are ONE agent now.
+  | 'warm_followup'
   | 'matchmaker'
   | 'none'
 
@@ -78,22 +78,23 @@ export function decideLeadOwner(lead: any): OwnershipDecision {
   }
 
   // R2 — an explicit callback promise beats everything else: the customer ASKED for this call.
+  // (Owned by the merged Warm/Follow-up agent, callback mode.)
   if (lead.next_follow_up_date && new Date(lead.next_follow_up_date) <= new Date()) {
-    return { owner: 'follow_up_agent', reason: 'callback_promised_and_due', injectPropertyContext: true }
+    return { owner: 'warm_followup', reason: 'callback_promised_and_due', injectPropertyContext: true }
   }
 
-  // R3 — visit history ⇒ the re-engager owns the dial, personalized with the past
-  // property + objections (corpus call 03: objection → pivot to new options in ONE call).
+  // R3 — visit history ⇒ the Warm/Follow-up agent owns the dial, personalized with the
+  // past property + objections (corpus call 03: objection → pivot to new options in ONE call).
   if (hasVisitHistory(lead)) {
-    return { owner: 'dead_lead_reengager', reason: 'visit_history_relationship', injectPropertyContext: true }
+    return { owner: 'warm_followup', reason: 'visit_history_relationship', injectPropertyContext: true }
   }
 
   // R3.5 — warm relationship WITHOUT digitized history (the broker's 5000 warm leads):
-  // the re-engager owns the dial too, but runs the GENERIC warm playbook (reconnect →
-  // generic new-inventory pitch → visit → chai). NOT cold-prospected by the matchmaker.
-  // injectPropertyContext=false: there is no specific property to anchor on.
+  // the Warm/Follow-up agent owns the dial too, but runs the GENERIC warm playbook
+  // (reconnect → generic new-inventory pitch → visit → chai). NOT cold-prospected by the
+  // matchmaker. injectPropertyContext=false: there is no specific property to anchor on.
   if (isWarmLead(lead)) {
-    return { owner: 'dead_lead_reengager', reason: 'warm_lead_generic', injectPropertyContext: false }
+    return { owner: 'warm_followup', reason: 'warm_lead_generic', injectPropertyContext: false }
   }
 
   // R4 — temporal guard left by a recent re-engage fire (kept for safety even though

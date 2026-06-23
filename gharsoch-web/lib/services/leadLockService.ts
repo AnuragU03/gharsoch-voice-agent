@@ -6,6 +6,9 @@ export const CRON_PRIORITY: Record<string, number> = {
   manual_broker: 100,
   reminder: 90,
   matchmaker: 80,
+  // Merged Warm/Follow-up agent. The old follow_up/re_engage keys are kept because
+  // the underlying scan functions still acquire locks under those names internally.
+  warm_followup: 70,
   follow_up: 70,
   re_engage: 60,
   default: 50,

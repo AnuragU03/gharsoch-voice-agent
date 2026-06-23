@@ -104,29 +104,22 @@ export const FLEET: Record<string, FleetAgentDef> = {
     run: () => runAppointmentGuardian(),
   },
 
-  follow_up_agent: {
-    id: 'follow_up_agent',
-    name: 'The Follow-Up Agent',
-    description: 'Reactivates scheduled follow-ups and pushes stalled buyers back into the loop.',
-    lockAcquirer: 'follow_up',
+  // Warm re-engagement and promised-callback follow-ups are ONE agent. It runs in
+  // two modes off the same identity:
+  //   • per-lead (input.leadId)  → warm/visit re-engage for that lead (events, manual single)
+  //   • sweep    (no leadId)     → the hourly due-callback scan
+  // The daily warm-sweep cron (/api/cron/re-engage) and the hourly cron
+  // (/api/cron/follow-up) call their scan functions directly; both report under this
+  // agent in the merged "Warm & Follow-up" card.
+  warm_followup: {
+    id: 'warm_followup',
+    name: 'Warm & Follow-up Agent',
+    description: 'Reconnects warm relationships and promised callbacks — generic re-engagement for warm leads, or a personalized callback when the customer asked us to call back.',
+    lockAcquirer: 'warm_followup',
     priority: 70,
-    triggers: ['cron:hourly', 'manual'],
+    triggers: ['lead.created:has_visit', 'lead.created:warm', 'cron:hourly', 'cron:daily_11_IST', 'manual'],
     cronJob: 'follow-up',
-    run: () => runFollowUpAgent(),
-  },
-
-  dead_lead_reengager: {
-    id: 'dead_lead_reengager',
-    name: 'The Dead Lead Re-engager',
-    description: 'Reaches out to cold leads with prior engagement history; personalized by visit type.',
-    lockAcquirer: 're_engage',
-    priority: 60,
-    triggers: ['lead.created:has_visit', 'cron:daily_11_IST', 'manual'],
-    cronJob: 're-engage',
-    run: (input) => {
-      if (!input.leadId) throw new Error('dead_lead_reengager requires leadId')
-      return checkAndFireReengage(input.leadId)
-    },
+    run: (input) => (input.leadId ? checkAndFireReengage(input.leadId) : runFollowUpAgent()),
   },
 
   price_drop: {

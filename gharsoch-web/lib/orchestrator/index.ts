@@ -108,7 +108,7 @@ export function dispatchEvent(event: FleetEvent): DispatchResult {
       // (visit-history = personalized call; warm = generic catch-up call); fresh
       // cold leads → matchmaker. Same rules the matchmaker cron uses.
       if (event.hasVisitHistory || event.isWarm) {
-        fire('dead_lead_reengager', { leadId: event.leadId })
+        fire('warm_followup', { leadId: event.leadId })
       } else {
         fire('matchmaker', { leadId: event.leadId })
       }

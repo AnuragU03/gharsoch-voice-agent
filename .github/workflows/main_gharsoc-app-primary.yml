@@ -6,9 +6,12 @@ on:
       - main
   workflow_dispatch:
 
+# New Azure account (sub a3e85bcf-5092-4b0c-8943-d03d0f3f6c9d). Old V2 names were
+# gharsoc-app-primary-v2 + secret AZURE_WEBAPP_PUBLISH_PROFILE_V2 — retired.
+# Before this runs: create the Web App below and add the V3 publish-profile secret.
 env:
-  AZURE_WEBAPP_NAME: gharsoc-app-primary-v2
-  NODE_VERSION: '20.x'
+  AZURE_WEBAPP_NAME: gharsoch-web-v3
+  NODE_VERSION: '22.x'
   PROJECT_PATH: 'gharsoch-web'
 
 jobs:
@@ -33,8 +36,9 @@ jobs:
         env:
           DATABASE_URL: mongodb://localhost:27017/unused-during-build
           AUTH_TRUST_HOST: 'true'
-          NEXTAUTH_URL: https://gharsoch.tech
-          AUTH_URL: https://gharsoch.tech
+          # Update to your custom domain once DNS is wired; until then use the app host.
+          NEXTAUTH_URL: https://gharsoch-web-v3.azurewebsites.net
+          AUTH_URL: https://gharsoch-web-v3.azurewebsites.net
 
       - name: Prepare standalone deployment artifact
         run: |
@@ -95,12 +99,12 @@ jobs:
           curl -fsS -X DELETE -H "Authorization: Basic $KUDU_AUTH" "https://${{ env.AZURE_WEBAPP_NAME }}.scm.azurewebsites.net/api/vfs/site/wwwroot/?recursive=true" || true
           echo "wwwroot cleaned"
         env:
-          PUBLISH_PROFILE: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE_V2 }}
+          PUBLISH_PROFILE: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE_V3 }}
 
       - name: 'Deploy to Azure Web App'
         id: deploy-to-webapp
         uses: azure/webapps-deploy@v2
         with:
           app-name: ${{ env.AZURE_WEBAPP_NAME }}
-          publish-profile: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE_V2 }}
+          publish-profile: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE_V3 }}
           package: deploy.zip

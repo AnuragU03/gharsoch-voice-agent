@@ -58,6 +58,24 @@ const AGENTS: AgentConfig[] = [
     iconVariant: 'amber',
     callsLabel: 'Reminders',
   },
+  {
+    id: 'campaign_conductor',
+    name: 'Campaign Conductor',
+    purpose: 'Runs broker-launched outbound campaigns in TRAI-windowed batches — defers and re-queues numbers outside calling hours.',
+    triggerLabel: 'Campaign / cron sweep',
+    icon: getAgentVisual('campaign_conductor').icon,
+    iconVariant: 'warm',
+    callsLabel: 'Calls',
+  },
+  {
+    id: 'price_drop_negotiator',
+    name: 'Price Drop Negotiator',
+    purpose: 'When a property price drops, resurfaces buyers whose objection was budget and re-pitches them at the new price.',
+    triggerLabel: 'Event · price drop',
+    icon: getAgentVisual('price_drop_negotiator').icon,
+    iconVariant: 'default',
+    callsLabel: 'Calls',
+  },
 ]
 
 // Backend agent ids that the merged "Warm & Follow-up" card aggregates.
@@ -166,7 +184,9 @@ export function AIOperationsSection({
 
   // Hide agents already represented elsewhere: the two members folded into the
   // "Warm & Follow-up" card, and the dormant price-drop agent.
-  const HIDDEN_DYNAMIC_IDS = new Set([...WARM_FOLLOWUP_MEMBER_IDS, 'price_drop', 'price_drop_negotiator'])
+  // Only the merged warm/follow-up member ids stay hidden (their stats fold into the
+  // Warm & Follow-up card). Campaign + price-drop are now explicit cards above.
+  const HIDDEN_DYNAMIC_IDS = new Set([...WARM_FOLLOWUP_MEMBER_IDS])
   const dynamicAgents = summaries
     .filter(s => !orderedAgents.some(a => a.id === s.agent_id) && !HIDDEN_DYNAMIC_IDS.has(s.agent_id))
     .map(s => ({

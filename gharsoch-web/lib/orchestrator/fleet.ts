@@ -113,14 +113,16 @@ export const FLEET: Record<string, FleetAgentDef> = {
     run: (input) => (input.leadId ? checkAndFireReengage(input.leadId) : runFollowUpAgent()),
   },
 
-  price_drop: {
-    id: 'price_drop',
+  // id matches the run agent_id ('price_drop_negotiator') so the dashboard card's
+  // stats line up with the recorded runs.
+  price_drop_negotiator: {
+    id: 'price_drop_negotiator',
     name: 'The Price Drop Negotiator',
     description: 'Responds to property price-drop events and resurfaces buyers whose objections were price-based.',
     priority: 50,
     triggers: ['property.price_dropped', 'manual'],
     run: (input) => {
-      if (!input.propertyId) throw new Error('price_drop requires propertyId')
+      if (!input.propertyId) throw new Error('price_drop_negotiator requires propertyId')
       return runPriceDropNegotiator({ property_id: input.propertyId, ...(input.payload || {}) })
     },
   },

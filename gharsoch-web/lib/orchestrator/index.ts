@@ -137,7 +137,7 @@ export function dispatchEvent(event: FleetEvent): DispatchResult {
       break
 
     case 'property.price_dropped':
-      fire('price_drop', { propertyId: event.propertyId, payload: event.payload })
+      fire('price_drop_negotiator', { propertyId: event.propertyId, payload: event.payload })
       break
 
     case 'campaign.launched':

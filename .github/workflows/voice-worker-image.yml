@@ -16,12 +16,13 @@ name: Build & push voice worker image
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, feat/plivo-live-calling]
     paths:
       - 'gharsoch-web/azure/voice-worker.Dockerfile'
       - 'gharsoch-web/voice-agent/**'
       - 'gharsoch-web/lib/**'
       - 'gharsoch-web/package.json'
+      - '.github/workflows/voice-worker-image.yml'
 
 env:
   ACR_LOGIN_SERVER: gharsochacr6792.azurecr.io

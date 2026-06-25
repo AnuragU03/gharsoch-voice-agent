@@ -18,7 +18,11 @@ RUN apt-get update \
 
 # Install deps first for layer caching. --legacy-peer-deps matches the repo's
 # install convention (LiveKit plugin peer ranges).
+# scripts/ holds the postinstall hook (patch-livekit.js) — it MUST be present before
+# `npm ci`, or npm's postinstall fails (which is what broke the first image build).
+# patch-livekit only needs scripts/ + node_modules, both present when postinstall runs.
 COPY package.json package-lock.json ./
+COPY scripts ./scripts
 RUN npm ci --legacy-peer-deps || npm install --legacy-peer-deps
 
 # App + voice worker source (the worker imports lib/** directly).

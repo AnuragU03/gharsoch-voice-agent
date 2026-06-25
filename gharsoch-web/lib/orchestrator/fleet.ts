@@ -15,7 +15,6 @@
 import { runMatchmaker, runMatchmakerForLead } from '@/lib/agents/matchmaker'
 import { runCampaignConductor } from '@/lib/agents/campaignConductor'
 import { runPriceDropNegotiator } from '@/lib/agents/priceDropNegotiator'
-import { runClientLeadConverter } from '@/lib/agents/clientLeadConverter'
 import { runAppointmentGuardian } from '@/lib/agents/appointmentGuardian'
 import { runFollowUpAgent } from '@/lib/agents/followUpAgent'
 import { checkAndFireReengage } from '@/lib/services/reengagerService'
@@ -70,17 +69,9 @@ export interface FleetAgentDef {
 }
 
 export const FLEET: Record<string, FleetAgentDef> = {
-  client_lead_converter: {
-    id: 'client_lead_converter',
-    name: 'Client → Lead Converter',
-    description: 'Qualifies a new client and converts to a lead when score >= threshold.',
-    priority: 50,
-    triggers: ['client.created'],
-    run: (input) => {
-      if (!input.clientId) throw new Error('client_lead_converter requires clientId')
-      return runClientLeadConverter(input.clientId)
-    },
-  },
+  // NOTE: the former `client_lead_converter` agent was folded into a plain
+  // client→lead hook — see convertClientToLead in lib/agents/clientLeadConverter.ts,
+  // invoked directly from the orchestrator's `client.created` handler.
 
   matchmaker: {
     id: 'matchmaker',
@@ -104,39 +95,34 @@ export const FLEET: Record<string, FleetAgentDef> = {
     run: () => runAppointmentGuardian(),
   },
 
-  follow_up_agent: {
-    id: 'follow_up_agent',
-    name: 'The Follow-Up Agent',
-    description: 'Reactivates scheduled follow-ups and pushes stalled buyers back into the loop.',
-    lockAcquirer: 'follow_up',
+  // Warm re-engagement and promised-callback follow-ups are ONE agent. It runs in
+  // two modes off the same identity:
+  //   • per-lead (input.leadId)  → warm/visit re-engage for that lead (events, manual single)
+  //   • sweep    (no leadId)     → the hourly due-callback scan
+  // The daily warm-sweep cron (/api/cron/re-engage) and the hourly cron
+  // (/api/cron/follow-up) call their scan functions directly; both report under this
+  // agent in the merged "Warm & Follow-up" card.
+  warm_followup: {
+    id: 'warm_followup',
+    name: 'Warm & Follow-up Agent',
+    description: 'Reconnects warm relationships and promised callbacks — generic re-engagement for warm leads, or a personalized callback when the customer asked us to call back.',
+    lockAcquirer: 'warm_followup',
     priority: 70,
-    triggers: ['cron:hourly', 'manual'],
+    triggers: ['lead.created:has_visit', 'lead.created:warm', 'cron:hourly', 'cron:daily_11_IST', 'manual'],
     cronJob: 'follow-up',
-    run: () => runFollowUpAgent(),
+    run: (input) => (input.leadId ? checkAndFireReengage(input.leadId) : runFollowUpAgent()),
   },
 
-  dead_lead_reengager: {
-    id: 'dead_lead_reengager',
-    name: 'The Dead Lead Re-engager',
-    description: 'Reaches out to cold leads with prior engagement history; personalized by visit type.',
-    lockAcquirer: 're_engage',
-    priority: 60,
-    triggers: ['lead.created:has_visit', 'cron:daily_11_IST', 'manual'],
-    cronJob: 're-engage',
-    run: (input) => {
-      if (!input.leadId) throw new Error('dead_lead_reengager requires leadId')
-      return checkAndFireReengage(input.leadId)
-    },
-  },
-
-  price_drop: {
-    id: 'price_drop',
+  // id matches the run agent_id ('price_drop_negotiator') so the dashboard card's
+  // stats line up with the recorded runs.
+  price_drop_negotiator: {
+    id: 'price_drop_negotiator',
     name: 'The Price Drop Negotiator',
     description: 'Responds to property price-drop events and resurfaces buyers whose objections were price-based.',
     priority: 50,
     triggers: ['property.price_dropped', 'manual'],
     run: (input) => {
-      if (!input.propertyId) throw new Error('price_drop requires propertyId')
+      if (!input.propertyId) throw new Error('price_drop_negotiator requires propertyId')
       return runPriceDropNegotiator({ property_id: input.propertyId, ...(input.payload || {}) })
     },
   },

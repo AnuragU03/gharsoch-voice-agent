@@ -8,11 +8,9 @@ import { formatDistanceToNow } from 'date-fns'
 import { LivePulse } from '@/components/LivePulse'
 import { NewClientModal } from '@/components/modals/NewClientModal'
 import { Pill, type PillVariant } from '@/components/Pill'
-import { RunDetailDrawer } from '@/components/RunDetailDrawer'
 import { PendingActionsWidget } from '@/components/dashboard/PendingActionsWidget'
 import { useUserRole } from '@/lib/auth/useUserRole'
 import { toast } from '@/lib/toast'
-import type { AgentDashboardRun } from '@/lib/services/agentDashboardService'
 import type {
   DashboardAppointment,
   DashboardCampaign,
@@ -21,19 +19,6 @@ import type {
 } from '@/lib/services/dashboardService'
 
 type MetricTone = 'blue' | 'green' | 'amber' | 'violet'
-
-const agentTone: Record<string, { label: string; tone: string; icon: string }> = {
-  matchmaker: { label: 'Matchmaker', tone: '#2f80ed', icon: 'M' },
-  follow_up: { label: 'Follow-Up', tone: '#2f9e66', icon: 'F' },
-  followup: { label: 'Follow-Up', tone: '#2f9e66', icon: 'F' },
-  appointment_guardian: { label: 'Appointment Guardian', tone: '#c98916', icon: 'A' },
-  voice_orchestrator: { label: 'Voice Orchestrator', tone: '#7c5cff', icon: 'V' },
-  dead_lead_reengager: { label: 'Re-engager', tone: '#d66b2a', icon: 'R' },
-  dead_lead_re_engager: { label: 'Re-engager', tone: '#d66b2a', icon: 'R' },
-  price_drop_negotiator: { label: 'Price Drop', tone: '#d94b4b', icon: 'P' },
-  campaign_conductor: { label: 'Conductor', tone: '#149c8a', icon: 'C' },
-  client_lead_converter: { label: 'Converter', tone: '#2f80ed', icon: 'C' },
-}
 
 function deltaValue(current: number, previous: number) {
   return current - previous
@@ -125,31 +110,6 @@ function DashboardHero({ data }: { data: DashboardData }) {
   )
 }
 
-function runSummary(run: AgentDashboardRun) {
-  return (
-    run.reasoning_summary?.summary ||
-    run.output_data?.summary ||
-    run.reasoning_steps?.[run.reasoning_steps.length - 1]?.content ||
-    'completed a run'
-  )
-}
-
-function runVerb(run: AgentDashboardRun) {
-  const summary = String(runSummary(run)).trim()
-  const firstSentence = summary.split(/[.!?]/)[0]?.trim()
-  if (!firstSentence) return 'completed a run'
-  return firstSentence.length > 92 ? `${firstSentence.slice(0, 89)}...` : firstSentence
-}
-
-function agentMeta(run: AgentDashboardRun) {
-  const key = String(run.agent_id || '').toLowerCase()
-  return agentTone[key] || {
-    label: run.agent_name || run.agent_id || 'Agent',
-    tone: '#6b7280',
-    icon: String(run.agent_name || run.agent_id || 'A').trim().charAt(0).toUpperCase(),
-  }
-}
-
 function EmptyIllustration({ kind }: { kind: 'activity' | 'leads' | 'calendar' | 'campaigns' }) {
   const paths = {
     activity: 'M18 42h44M18 30h34M18 54h26M12 30a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm0 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm0 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z',
@@ -173,48 +133,6 @@ function EmptyState({ kind, children, ghosts = 3 }: { kind: 'activity' | 'leads'
         {Array.from({ length: ghosts }).map((_, index) => <span key={index} />)}
       </div>
       <p>{children}</p>
-    </div>
-  )
-}
-
-function RecentActivityPanel({
-  runs,
-  onOpenRun,
-}: {
-  runs: AgentDashboardRun[]
-  onOpenRun: (run: AgentDashboardRun) => void
-}) {
-  return (
-    <div className="panel dash-panel">
-      <div className="dash-panel-head">
-        <div className="dash-panel-title">Recent agent activity</div>
-        <Link className="dash-panel-link" href="/ai-operations?tab=activity">View all activity →</Link>
-      </div>
-      <div className="dash-panel-body">
-        {runs.length > 0 ? (
-          runs.slice(0, 6).map((run) => {
-            const meta = agentMeta(run)
-            return (
-              <button className="dash-activity-row" key={run.run_id} type="button" onClick={() => onOpenRun(run)}>
-                <span className="dash-type-icon" style={{ '--agent-tone': meta.tone } as React.CSSProperties}>{meta.icon}</span>
-                <span className="dash-activity-copy">
-                  <span className="dash-activity-line">
-                    <strong>{meta.label}</strong>
-                    <span>{runVerb(run)}</span>
-                  </span>
-                  <span className="dash-activity-status">
-                    <Pill variant={statusVariant(run.status)}>{run.status}</Pill>
-                  </span>
-                </span>
-                <span className="dash-row-time">{relativeTime(run.started_at || run.created_at)}</span>
-                <span className="dash-chevron">›</span>
-              </button>
-            )
-          })
-        ) : (
-          <EmptyState kind="activity">Once your AI workforce starts running, you&apos;ll see activity here.</EmptyState>
-        )}
-      </div>
     </div>
   )
 }
@@ -380,8 +298,6 @@ function ActiveCampaignsPanel({ campaigns }: { campaigns: DashboardCampaign[] })
 
 export function DashboardSection({ data }: { data: DashboardData }) {
   const [newLeadOpen, setNewLeadOpen] = useState(false)
-  const [drawerOpen, setDrawerOpen] = useState(false)
-  const [selectedRun, setSelectedRun] = useState<AgentDashboardRun | null>(null)
   const { role } = useUserRole()
   const canAdd = role === 'admin' || role === 'tech'
   const renderedAt = useMemo(() => new Date(), [])
@@ -420,13 +336,8 @@ export function DashboardSection({ data }: { data: DashboardData }) {
 
         <div className="dashboard-grid dash-grid">
           <div className="dashboard-main dash-stack">
-            <RecentActivityPanel
-              runs={data.recent_runs}
-              onOpenRun={(run) => {
-                setSelectedRun(run)
-                setDrawerOpen(true)
-              }}
-            />
+            {/* "Recent agent activity" intentionally lives on AI Operations (Live activity tab),
+                not the dashboard — it was redundant/confusing here. */}
             <UrgentLeadsPanel leads={data.urgent_leads} />
             <PendingActionsWidget />
           </div>
@@ -439,7 +350,6 @@ export function DashboardSection({ data }: { data: DashboardData }) {
       </section>
 
       <NewClientModal open={newLeadOpen} onClose={() => setNewLeadOpen(false)} />
-      <RunDetailDrawer open={drawerOpen} onOpenChange={setDrawerOpen} run={selectedRun} />
 
       <style jsx global>{`
         .dash-page { display: flex; flex-direction: column; gap: 24px; }

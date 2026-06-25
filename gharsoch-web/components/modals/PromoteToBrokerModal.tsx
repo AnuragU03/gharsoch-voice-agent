@@ -123,7 +123,7 @@ export function PromoteToBrokerModal({
                   />
                 </div>
                 <div className="field">
-                  <label>Vapi assistant</label>
+                  <label>Voice assistant</label>
                   <select
                     value={assistantId}
                     onChange={(event) => setAssistantId(event.target.value)}

@@ -8,10 +8,12 @@ on:
       - 'gharsoch-web/azure/functions/**'
   workflow_dispatch:
 
+# New account (sub a3e85bcf…): Function App lives in gharsoch-fn-rg, Node 24.
+# Add the AZURE_FUNCTIONAPP_PUBLISH_PROFILE_V3 secret in GitHub before this runs.
 env:
-  AZURE_FUNCTIONAPP_NAME: gharsoch-cron-followup-v2
+  AZURE_FUNCTIONAPP_NAME: gharsoch-cron-v3
   AZURE_FUNCTIONAPP_PACKAGE_PATH: 'gharsoch-web/azure/functions'
-  NODE_VERSION: '20.x'
+  NODE_VERSION: '24.x'
 
 jobs:
   build-and-deploy:
@@ -42,4 +44,4 @@ jobs:
         with:
           app-name: ${{ env.AZURE_FUNCTIONAPP_NAME }}
           package: ${{ env.AZURE_FUNCTIONAPP_PACKAGE_PATH }}
-          publish-profile: ${{ secrets.AZURE_FUNCTIONAPP_PUBLISH_PROFILE_V2 }}
+          publish-profile: ${{ secrets.AZURE_FUNCTIONAPP_PUBLISH_PROFILE_V3 }}

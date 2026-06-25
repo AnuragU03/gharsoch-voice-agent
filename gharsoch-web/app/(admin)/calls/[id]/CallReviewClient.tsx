@@ -293,8 +293,8 @@ export function CallReviewClient({ initialCall }: { initialCall: CallDetail }) {
                   <span className="font-medium capitalize">{call.disposition || '—'}</span>
                 </div>
                 <div className="flex justify-between pb-2">
-                  <span className="text-muted-foreground">Vapi Call ID</span>
-                  <span className="font-mono text-[10px] text-muted-foreground truncate max-w-[150px]" title={call.vapi_call_id}>{call.vapi_call_id || '—'}</span>
+                  <span className="text-muted-foreground">Voice Call ID</span>
+                  <span className="font-mono text-[10px] text-muted-foreground truncate max-w-[150px]" title={(call as any).voice_call_id || (call as any).room_name || ''}>{(call as any).voice_call_id || (call as any).room_name || '—'}</span>
                 </div>
               </div>
             </CardContent>

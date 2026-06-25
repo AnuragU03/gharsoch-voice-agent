@@ -8,7 +8,6 @@ import { StatStrip } from '@/components/StatStrip'
 import { SystemMap } from '@/components/SystemMap'
 import { LiveActivityFeed } from '@/components/LiveActivityFeed'
 import { CostsTab } from '@/components/CostsTab'
-import { ReengagerPanel } from '@/components/dashboard/ReengagerPanel'
 import { getAgentVisual } from '@/lib/ui/agentVisuals'
 import type {
   AgentDashboardRun,
@@ -28,53 +27,59 @@ type AgentConfig = {
   callsLabel: string
 }
 
+// Collapsed, status-based fleet: Cold-call (Matchmaker), Warm/Follow-up (merged),
+// and Reminder (Guardian). The old separate Follow-Up + Re-engager + Price Drop
+// cards were consolidated — warm re-engagement and promised callbacks are one agent.
 const AGENTS: AgentConfig[] = [
   {
     id: 'matchmaker',
-    name: 'The Matchmaker',
-    purpose: 'Pairs fresh demand with active inventory and escalates the hottest pairings into outbound calls.',
+    name: 'Cold-call Agent (Matchmaker)',
+    purpose: 'Prospects fresh leads with no prior relationship — pairs demand with inventory and escalates the hottest pairings into cold outbound calls.',
     triggerLabel: 'Event / cron',
     icon: getAgentVisual('matchmaker').icon,
     iconVariant: 'default',
     callsLabel: 'Matches',
   },
   {
-    id: 'follow_up_agent',
-    name: 'The Follow-Up Agent',
-    purpose: 'Reactivates scheduled follow-ups and pushes stalled buyers back into the conversation loop.',
-    triggerLabel: 'Cron · hourly',
-    icon: getAgentVisual('follow_up_agent').icon,
-    iconVariant: 'green',
+    id: 'warm_followup',
+    name: 'Warm & Follow-up Agent',
+    purpose: 'Reconnects warm relationships and promised callbacks — generic re-engagement for warm leads, or a personalized callback based on history when the customer asked us to call back.',
+    triggerLabel: 'Cron · hourly + 11:00 IST',
+    icon: getAgentVisual('dead_lead_reengager').icon,
+    iconVariant: 'amber',
     callsLabel: 'Calls',
   },
   {
     id: 'appointment_guardian',
-    name: 'The Appointment Guardian',
-    purpose: 'Scans the next 24 hours of appointments and issues reminder calls before brokers lose the slot.',
+    name: 'Reminder Agent (Guardian)',
+    purpose: 'Scans the next 24 hours of booked appointments and issues reminder calls before brokers lose the slot.',
     triggerLabel: 'Cron · 09:00 IST',
     icon: getAgentVisual('appointment_guardian').icon,
     iconVariant: 'amber',
     callsLabel: 'Reminders',
   },
   {
-    id: 'dead_lead_reengager',
-    name: 'The Re-engager',
-    purpose: 'Reaches out to leads with prior engagement history who went cold. Personalized opening based on visit type.',
-    triggerLabel: 'Cron · 11:00 IST / on-create',
-    icon: getAgentVisual('dead_lead_reengager').icon,
-    iconVariant: 'amber',
-    callsLabel: 'Re-engage',
-  },
-  {
-    id: 'price_drop_negotiator',
-    name: 'The Price Drop Negotiator',
-    purpose: 'Responds to property price events and resurfaces buyers whose objections were budget-driven.',
-    triggerLabel: 'Event',
-    icon: getAgentVisual('price_drop_negotiator').icon,
+    id: 'campaign_conductor',
+    name: 'Campaign Conductor',
+    purpose: 'Runs broker-launched outbound campaigns in TRAI-windowed batches — defers and re-queues numbers outside calling hours.',
+    triggerLabel: 'Campaign / cron sweep',
+    icon: getAgentVisual('campaign_conductor').icon,
     iconVariant: 'warm',
     callsLabel: 'Calls',
   },
+  {
+    id: 'price_drop_negotiator',
+    name: 'Price Drop Negotiator',
+    purpose: 'When a property price drops, resurfaces buyers whose objection was budget and re-pitches them at the new price.',
+    triggerLabel: 'Event · price drop',
+    icon: getAgentVisual('price_drop_negotiator').icon,
+    iconVariant: 'default',
+    callsLabel: 'Calls',
+  },
 ]
+
+// Backend agent ids that the merged "Warm & Follow-up" card aggregates.
+const WARM_FOLLOWUP_MEMBER_IDS = ['dead_lead_reengager', 'follow_up_agent']
 
 const VOICE_ORCHESTRATOR: AgentConfig = {
   id: 'voice_orchestrator',
@@ -105,6 +110,27 @@ function buildCounters(summary?: AgentDashboardSummary, run?: AgentDashboardRun 
     { label: 'KB hits', value: String(summary?.kb_hits_24h ?? 0) },
     { label: callsLabel || 'Output', value: String(lastOutputValue) },
   ]
+}
+
+/** The merged "Warm & Follow-up" card aggregates two backend agents (re-engager + follow-up). */
+function mergeSummaries(a?: AgentDashboardSummary, b?: AgentDashboardSummary): AgentDashboardSummary | undefined {
+  if (!a && !b) return undefined
+  const n = (x: any, k: string) => Number(x?.[k] ?? 0)
+  const runsA = n(a, 'runs_24h'), runsB = n(b, 'runs_24h')
+  const totalRuns = runsA + runsB
+  const successRate = totalRuns > 0
+    ? Math.round((n(a, 'success_rate') * runsA + n(b, 'success_rate') * runsB) / totalRuns)
+    : Math.max(n(a, 'success_rate'), n(b, 'success_rate'))
+  const ta = a?.last_run_at ? Date.parse(a.last_run_at) : 0
+  const tb = b?.last_run_at ? Date.parse(b.last_run_at) : 0
+  const latest = (ta >= tb ? a : b) || a || b
+  return {
+    ...(latest as AgentDashboardSummary),
+    agent_id: 'warm_followup',
+    runs_24h: totalRuns,
+    success_rate: successRate,
+    kb_hits_24h: n(a, 'kb_hits_24h') + n(b, 'kb_hits_24h'),
+  } as AgentDashboardSummary
 }
 
 function tabPanel(title: string) {
@@ -156,8 +182,13 @@ export function AIOperationsSection({
 
   const orderedAgents = showVoiceOrchestrator ? [...AGENTS, VOICE_ORCHESTRATOR] : AGENTS
 
+  // Hide agents already represented elsewhere: the two members folded into the
+  // "Warm & Follow-up" card, and the dormant price-drop agent.
+  // Only the merged warm/follow-up member ids stay hidden (their stats fold into the
+  // Warm & Follow-up card). Campaign + price-drop are now explicit cards above.
+  const HIDDEN_DYNAMIC_IDS = new Set([...WARM_FOLLOWUP_MEMBER_IDS])
   const dynamicAgents = summaries
-    .filter(s => !orderedAgents.some(a => a.id === s.agent_id))
+    .filter(s => !orderedAgents.some(a => a.id === s.agent_id) && !HIDDEN_DYNAMIC_IDS.has(s.agent_id))
     .map(s => ({
       id: s.agent_id,
       name: s.agent_id === 'client_lead_converter' ? 'Client → Lead Converter' : s.agent_id.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()),
@@ -206,8 +237,12 @@ export function AIOperationsSection({
           <>
             <div className="agents">
               {allAgents.map((agent) => {
-                const summary = summaryMap.get(agent.id)
-                const run = runMap.get(agent.id) || null
+                const summary = agent.id === 'warm_followup'
+                  ? mergeSummaries(summaryMap.get('dead_lead_reengager'), summaryMap.get('follow_up_agent'))
+                  : summaryMap.get(agent.id)
+                const run = agent.id === 'warm_followup'
+                  ? (runMap.get('dead_lead_reengager') || runMap.get('follow_up_agent') || null)
+                  : (runMap.get(agent.id) || null)
 
                 return (
                   <AgentCard
@@ -232,9 +267,6 @@ export function AIOperationsSection({
                   />
                 )
               })}
-            </div>
-            <div style={{ marginTop: 20 }}>
-              <ReengagerPanel />
             </div>
           </>
         ) : null}

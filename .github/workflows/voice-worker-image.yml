@@ -1,0 +1,44 @@
+# Build + push the voice-worker Docker image to ACR.
+# Needed because (a) `az acr build` (ACR Tasks) is blocked on the free/trial
+# subscription, and (b) there's no local Docker. The ubuntu runner has Docker.
+#
+# SETUP before running:
+#   Repo Settings → Secrets and variables → Actions → add:
+#     ACR_USERNAME  =  (from: az acr credential show -n gharsochacr6792 --query username -o tsv)
+#     ACR_PASSWORD  =  (from: az acr credential show -n gharsochacr6792 --query "passwords[0].value" -o tsv)
+#
+# Run it: Actions tab → "Build & push voice worker image" → Run workflow.
+# (workflow_dispatch only shows in the UI once this file is on the DEFAULT branch —
+#  merge to main, or trigger via:  gh workflow run voice-worker-image.yml --ref <branch>)
+
+name: Build & push voice worker image
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, feat/plivo-live-calling]
+    paths:
+      - 'gharsoch-web/azure/voice-worker.Dockerfile'
+      - 'gharsoch-web/voice-agent/**'
+      - 'gharsoch-web/lib/**'
+      - 'gharsoch-web/package.json'
+      - '.github/workflows/voice-worker-image.yml'
+
+env:
+  ACR_LOGIN_SERVER: gharsochacr6792.azurecr.io
+  IMAGE: gharsoch-voice-worker
+
+jobs:
+  build-push:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to ACR
+        run: echo "${{ secrets.ACR_PASSWORD }}" | docker login ${{ env.ACR_LOGIN_SERVER }} -u "${{ secrets.ACR_USERNAME }}" --password-stdin
+
+      - name: Build image
+        run: docker build -f gharsoch-web/azure/voice-worker.Dockerfile -t ${{ env.ACR_LOGIN_SERVER }}/${{ env.IMAGE }}:latest gharsoch-web
+
+      - name: Push image
+        run: docker push ${{ env.ACR_LOGIN_SERVER }}/${{ env.IMAGE }}:latest

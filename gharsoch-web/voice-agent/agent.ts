@@ -264,15 +264,20 @@ export function buildTools(deps: ToolDeps): llm.ToolContext {
 
     save_conversation_summary: llm.tool({
       description:
-        'Save a summary of this conversation for future calls. Call BEFORE log_call_outcome to capture key details.',
+        'Save a summary of this conversation AND any buyer details the customer revealed, so the CRM ' +
+        'record gets built from the call. Call BEFORE log_call_outcome. IMPORTANT: fill budget / ' +
+        'preferred_location / property_type / timeline with WHATEVER the customer mentioned, even in ' +
+        'passing (e.g. "2BHK in Powai, around 1.5 cr, in a few months"). This matters most for warm ' +
+        'leads added with only a name + phone — the call is how we learn what they want. Leave a field ' +
+        'null only if it was genuinely never discussed.',
       parameters: z.object({
         summary: z.string().describe('1-2 sentence summary of what was discussed'),
         outcome: z.string().describe('Provisional outcome'),
-        budget: z.string().nullish(),
-        preferred_location: z.string().nullish(),
-        property_type: z.string().nullish(),
-        timeline: z.string().nullish(),
-        notes: z.string().nullish(),
+        budget: z.string().nullish().describe('Budget the customer mentioned, e.g. "1-1.5 cr" / "50-70 lakhs" — null if not discussed'),
+        preferred_location: z.string().nullish().describe('Area/locality the customer wants — null if not discussed'),
+        property_type: z.string().nullish().describe('Config they want, e.g. "2BHK", "villa", "plot" — null if not discussed'),
+        timeline: z.string().nullish().describe('When they plan to buy, e.g. "immediate", "1-3 months", "just exploring" — null if not discussed'),
+        notes: z.string().nullish().describe('Any other specific needs/preferences mentioned'),
       }),
       execute: async (args) => callBusinessTool(deps, 'save_conversation_summary', args),
     }),

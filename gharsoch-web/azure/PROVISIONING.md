@@ -67,8 +67,21 @@ az containerapp create -n gharsoch-voice-worker -g gharsoch-rg \
 |-----|-------|
 | `CRON_SECRET` | **same** value as the Web App |
 | `GHARSOCH_API_BASE` | the Web App URL |
-| `WEBSITE_TIME_ZONE` | `India Standard Time` (set by provision.sh) |
-| `*_SCHEDULE` (6) | preset by provision.sh; override to change cadence |
+| `WEBSITE_TIME_ZONE` | `India Standard Time` — **required**; NCRONTAB is interpreted in this zone (without it `0 0 9 * * *` fires 09:00 **UTC** = 14:30 IST) |
+
+> **Schedules are now hardcoded** in each `azure/functions/<name>/function.json` (literal
+> NCRONTAB), NOT `%*_SCHEDULE%` app-setting references. This is deliberate: v2's Function App
+> indexed **zero** functions partly because timer bindings couldn't resolve missing
+> `*_SCHEDULE` settings. Literal schedules can't fail that way. (provision.sh still sets the
+> `*_SCHEDULE` vars — now harmless/unused; only `WEBSITE_TIME_ZONE` matters.) To change a
+> cadence, edit the function.json and redeploy.
+>
+> **After deploying, ALWAYS verify indexing** (the v2 trap):
+> ```
+> az functionapp function list -g <rg> -n <funcapp> -o table   # must list 6, not empty
+> ```
+> If empty: confirm Node is **20** (not 24), `dist/` was built into the package, and
+> `FUNCTIONS_EXTENSION_VERSION=~4`.
 
 ### Voice worker container `gharsoch-voice-worker`
 Needs the runtime + recording + provider creds (it imports `lib/**` directly):

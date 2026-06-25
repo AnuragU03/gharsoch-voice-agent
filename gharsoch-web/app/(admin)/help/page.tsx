@@ -5,7 +5,7 @@ export const dynamic = 'force-dynamic'
 
 const CAPABILITIES = [
   'Nine specialized AI agents qualify leads, match properties, protect appointments, and coordinate follow-ups.',
-  'Real Vapi voice agents place outbound calls, handle inbound conversations, and write call reports back to GharSoch.',
+  'Real voice agents place outbound calls, handle inbound conversations, and write call reports back to GharSoch.',
   'Compliance controls support TRAI windows, DND safeguards, IST business hours, and audit-friendly execution logs.',
 ]
 

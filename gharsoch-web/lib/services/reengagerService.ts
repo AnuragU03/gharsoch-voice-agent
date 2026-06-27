@@ -63,9 +63,11 @@ export async function checkEligibility(lead: any): Promise<{ eligible: boolean; 
     return { eligible: false, reason: 'not_warm_no_history' }
   }
 
-  // Source-aware cooldown — only checks reengage-type calls, not matchmaker/campaign
+  // Source-aware cooldown — only checks reengage-type calls, not matchmaker/campaign.
+  // Honors OUTBOUND_COOLDOWN_MINUTES (default 240); set 0 to disable (e.g. testing).
+  const cooldownMin = parseInt(process.env.OUTBOUND_COOLDOWN_MINUTES || '240', 10)
   const leadObjId = new ObjectId(String(lead._id))
-  const recentCall = await leadHasRecentOutboundCall(leadObjId, 240, { source: 're_engager' })
+  const recentCall = cooldownMin > 0 && (await leadHasRecentOutboundCall(leadObjId, cooldownMin, { source: 're_engager' }))
   if (recentCall) {
     return { eligible: false, reason: 'cooldown_active' }
   }

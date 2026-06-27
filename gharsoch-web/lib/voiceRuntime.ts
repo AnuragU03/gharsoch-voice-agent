@@ -139,6 +139,38 @@ function getSipClient() {
   return new SipClient(normalizeLiveKitHost(LIVEKIT_URL), LIVEKIT_API_KEY, LIVEKIT_API_SECRET)
 }
 
+// Outbound SIP trunks live on a (often SHARED) LiveKit project; when a teammate
+// recreates a trunk its ID changes, which silently breaks a hardcoded
+// SIP_OUTBOUND_TRUNK_ID ("twirp error: object cannot be found"). Resolve the trunk
+// at dial time: prefer the configured id while it still exists, else fall back to the
+// trunk by NAME so recreation never breaks dialing. Cached 5 min to avoid listing per dial.
+const SIP_OUTBOUND_TRUNK_NAME = process.env.SIP_OUTBOUND_TRUNK_NAME || 'gharsoch-plivo-outbound'
+let _trunkCache: { id: string; ts: number } | null = null
+const TRUNK_CACHE_TTL_MS = 5 * 60 * 1000
+
+async function resolveOutboundTrunkId(sipClient: SipClient): Promise<string> {
+  const now = Date.now()
+  if (_trunkCache && now - _trunkCache.ts < TRUNK_CACHE_TTL_MS) return _trunkCache.id
+  try {
+    const trunks = await sipClient.listSipOutboundTrunk()
+    let id = ''
+    if (SIP_OUTBOUND_TRUNK_ID && trunks.some((t) => t.sipTrunkId === SIP_OUTBOUND_TRUNK_ID)) {
+      id = SIP_OUTBOUND_TRUNK_ID
+    } else {
+      const byName = trunks.find((t) => (t as any).name === SIP_OUTBOUND_TRUNK_NAME)
+      if (byName) {
+        id = byName.sipTrunkId
+        console.warn(`[voiceRuntime] SIP_OUTBOUND_TRUNK_ID '${SIP_OUTBOUND_TRUNK_ID || '(unset)'}' not found on project; resolved by name '${SIP_OUTBOUND_TRUNK_NAME}' -> ${id}`)
+      }
+    }
+    if (id) _trunkCache = { id, ts: now }
+    return id
+  } catch (err) {
+    console.error('[voiceRuntime] trunk resolution failed; using configured id as-is:', (err as Error).message)
+    return SIP_OUTBOUND_TRUNK_ID
+  }
+}
+
 async function insertCallRecord(params: TriggerVoiceCallParams, roomName: string, status: string, voiceStatus: string, error?: string) {
   const calls = await getCollection('calls')
   const now = new Date()
@@ -311,8 +343,8 @@ export async function triggerOutboundCall(
     }
   }
 
-  if (!SIP_OUTBOUND_TRUNK_ID) {
-    const error = 'SIP_OUTBOUND_TRUNK_ID not configured'
+  if (!SIP_OUTBOUND_TRUNK_ID && !SIP_OUTBOUND_TRUNK_NAME) {
+    const error = 'No SIP trunk configured (set SIP_OUTBOUND_TRUNK_ID or SIP_OUTBOUND_TRUNK_NAME)'
     const callDocId = await insertCallRecord(params, roomName, 'failed', 'trunk_missing', error)
     opts?.logHook?.({
       stage: 'validation_error',
@@ -345,6 +377,12 @@ export async function triggerOutboundCall(
     const roomClient = getRoomClient()
     const sipClient = getSipClient()
 
+    // Resolve the live trunk id (configured id if it still exists, else by name).
+    const trunkId = await resolveOutboundTrunkId(sipClient)
+    if (!trunkId) {
+      throw new Error(`No outbound SIP trunk found (configured id '${SIP_OUTBOUND_TRUNK_ID || '(unset)'}' missing and no trunk named '${SIP_OUTBOUND_TRUNK_NAME}')`)
+    }
+
     await roomClient.createRoom({
       name: roomName,
       metadata: JSON.stringify(metadata),
@@ -365,7 +403,7 @@ export async function triggerOutboundCall(
 
     const cleanName = params.customerName ? stripHonorifics(params.customerName) : 'Customer'
     const participant = await sipClient.createSipParticipant(
-      SIP_OUTBOUND_TRUNK_ID,
+      trunkId,
       params.customerPhone,
       roomName,
       {
@@ -415,6 +453,9 @@ export async function triggerOutboundCall(
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : 'LiveKit call dispatch failed'
+    // If the trunk vanished mid-cache-window (teammate recreated it), drop the cache so
+    // the next dial re-resolves by name instead of repeatedly hitting the stale id.
+    if (/object cannot be found|trunk/i.test(message)) _trunkCache = null
     await updateCallRecord(roomName, {
       call_status: 'failed',
       status: 'failed',

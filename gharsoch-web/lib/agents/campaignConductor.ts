@@ -11,6 +11,7 @@ import { runAgent } from '@/lib/runAgent'
 import { leadHasRecentOutboundCall } from '@/lib/services/callService'
 import { ObjectId } from 'mongodb'
 import type { Campaign } from '@/models/Campaign'
+import { nextIstTime } from '@/lib/istTime'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -33,26 +34,10 @@ function getISTHour(): number {
  * Returns a Date representing the next 09:00 IST from now.
  */
 function nextNineAmIST(): Date {
-  const now = new Date()
-
-  // Build a date string for "today 09:00 IST"
-  const todayISTDate = new Date(
-    now.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' })
-  )
-  todayISTDate.setHours(9, 0, 0, 0)
-
-  // IST = UTC+5:30, so subtract offset to get UTC
-  // toLocaleString gives us wall-clock IST; re-express as UTC:
-  const istOffsetMs = 5.5 * 60 * 60 * 1000
-  const nineAmISTasUTC = todayISTDate.getTime() - istOffsetMs
-
-  // If that moment has already passed today, push to tomorrow
-  const target =
-    nineAmISTasUTC > Date.now()
-      ? new Date(nineAmISTasUTC)
-      : new Date(nineAmISTasUTC + 24 * 60 * 60 * 1000)
-
-  return target
+  // The old impl reparsed a toLocaleString IST string as server-local time and then
+  // subtracted the offset again — a double-shift on the UTC server. nextIstTime
+  // computes 09:00 IST correctly (today if still future, else tomorrow).
+  return nextIstTime(9, 0)
 }
 
 /**

@@ -35,9 +35,11 @@ export async function getSidebarCounts(): Promise<{
       clientsCollection.countDocuments({ is_deleted: { $ne: true }, conversion_status: { $in: ['pending', 'converting'] } }),
       appointmentsCollection.countDocuments({
         is_deleted: { $ne: true },
-        appointment_date: {
-          $gte: startOfIstDay.toISOString(),
-          $lt: endOfIstDay.toISOString(),
+        // appointments store `scheduled_at` as a Date — compare against Date objects,
+        // not ISO strings (the old `appointment_date` + .toISOString() always matched 0).
+        scheduled_at: {
+          $gte: startOfIstDay,
+          $lt: endOfIstDay,
         },
       }),
       usersCollection.countDocuments({ status: 'pending_approval' }),

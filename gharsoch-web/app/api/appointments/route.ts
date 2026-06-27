@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getCollection } from '@/lib/mongodb'
 import { ObjectId } from 'mongodb'
 import { appointmentService } from '@/lib/services/appointmentService'
+import { istDayWindow } from '@/lib/istTime'
 import { authErrorResponse, requireRole, requireSession } from '@/lib/auth'
 import {
   AppointmentConflictError,
@@ -28,11 +29,9 @@ export async function GET(request: NextRequest) {
     if (leadId) filter.lead_id = leadId
 
     if (today === 'true') {
-      const startOfDay = new Date()
-      startOfDay.setHours(0, 0, 0, 0)
-      const endOfDay = new Date()
-      endOfDay.setHours(23, 59, 59, 999)
-      filter.scheduled_at = { $gte: startOfDay, $lte: endOfDay }
+      // IST day window (server runs UTC; setHours would give the UTC day, off by 5.5h).
+      const { start, end } = istDayWindow()
+      filter.scheduled_at = { $gte: start, $lt: end }
     }
 
     if (upcoming === 'true') {

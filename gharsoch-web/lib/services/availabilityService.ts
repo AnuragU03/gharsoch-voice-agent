@@ -45,7 +45,13 @@ export const availabilityService = {
     // Advanced: Format configured slots and subtract appointments
     // For Vapi, the response needs to be conversational.
     const slotStrings = slots.map((s: any) => `${s.day} ${s.start}-${s.end}`)
-    const bookedDates = appointments.map(a => format(a.scheduled_at, 'EEEE h:mma'))
+    // Format booked slots in IST (date-fns `format` uses server-local/UTC, which read
+    // a 5pm IST booking to the agent as "11:30AM").
+    const bookedDates = appointments.map(a =>
+      new Date(a.scheduled_at).toLocaleString('en-IN', {
+        timeZone: 'Asia/Kolkata', weekday: 'long', hour: 'numeric', minute: '2-digit', hour12: true,
+      })
+    )
     
     let result = `Broker available: ${slotStrings.join(', ')}.`
     if (bookedDates.length > 0) {

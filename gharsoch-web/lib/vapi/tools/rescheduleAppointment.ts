@@ -7,7 +7,8 @@ function parseNewDate(dateInput: string, timeInput?: string) {
   if (timeInput) {
     const [hours, minutes] = String(timeInput).split(':').map(Number)
     if (!Number.isNaN(hours)) {
-      scheduledAt.setHours(hours, Number.isNaN(minutes) ? 0 : minutes, 0, 0)
+      // IST wall-clock (server runs UTC): IST = UTC+5:30 → setUTCHours(h-5, m-30).
+      scheduledAt.setUTCHours(hours - 5, (Number.isNaN(minutes) ? 0 : minutes) - 30, 0, 0)
     }
   }
   return scheduledAt

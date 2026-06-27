@@ -10,6 +10,7 @@ import { actionItemService } from '@/lib/services/actionItemService'
 import { applyLeadAliases } from '@/lib/services/leadFieldAliases'
 import type { VoiceToolPayload } from '@/lib/voice/toolHelpers'
 import { recordVoiceToolEvent, resolveVoiceCallContext } from '@/lib/voice/toolHelpers'
+import { istDateParts, istWeekday } from '@/lib/istTime'
 
 const DB_NAME = process.env.MONGODB_DB || 'test'
 
@@ -56,21 +57,19 @@ function parseDateTime(args: Record<string, any>): Date | null {
     ) {
       baseDate = new Date(Date.now() + 48 * 60 * 60 * 1000)
     } else {
-      // Weekday names (next occurrence) — Monday..Sunday
+      // Weekday names (next occurrence) — Monday..Sunday. Compute in IST (the server
+      // runs UTC, so getDay()/getTime()-based day math is off by one near IST midnight).
       const weekdays = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
       const wd = weekdays.findIndex((d) => lower.includes(d))
+      const ist = istDateParts() // today's IST y/m/day
       if (wd >= 0) {
-        const today = new Date()
-        const cur = today.getDay()
-        let diff = wd - cur
+        let diff = wd - istWeekday()
         if (diff <= 0) diff += 7 // next occurrence
-        baseDate = new Date(today.getTime() + diff * 24 * 60 * 60 * 1000)
+        baseDate = new Date(Date.UTC(ist.y, ist.m, ist.day + diff, 12, 0, 0)) // noon UTC on the IST target day
       } else if (lower.includes('weekend')) {
-        // Next Saturday
-        const today = new Date()
-        let diff = 6 - today.getDay()
+        let diff = 6 - istWeekday() // next Saturday
         if (diff <= 0) diff += 7
-        baseDate = new Date(today.getTime() + diff * 24 * 60 * 60 * 1000)
+        baseDate = new Date(Date.UTC(ist.y, ist.m, ist.day + diff, 12, 0, 0))
       } else {
         const parsed = new Date(preferredDate)
         if (!Number.isNaN(parsed.getTime())) baseDate = parsed

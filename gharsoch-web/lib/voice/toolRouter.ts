@@ -78,11 +78,13 @@ function parseDateTime(args: Record<string, any>): Date | null {
     }
   }
 
-  const relativeMatch = preferredTime.match(/^in\s+(\d+)\s*(min|minute|minutes|hr|hrs|hour|hours)/i)
-  if (relativeMatch) {
-    const amount = parseInt(relativeMatch[1], 10)
-    const isHours = relativeMatch[2].toLowerCase().startsWith('h')
-    const futureDate = new Date(Date.now() + amount * (isHours ? 60 : 1) * 60 * 1000)
+  // Relative time: "in 5 minutes", "5 minute baad", "5 मिनट", "2 hours", "2 ghante".
+  const relHr = preferredTime.match(/(\d+)\s*(hrs?\b|hours?|ghante|घंटे)/i)
+  const relMin = preferredTime.match(/(\d+)\s*(min\b|minutes?|मिनट)/i)
+  if (relHr || relMin) {
+    const m = (relHr || relMin)!
+    const amount = parseInt(m[1], 10)
+    const futureDate = new Date(Date.now() + amount * (relHr ? 60 : 1) * 60 * 1000)
     return isDateSane(futureDate) ? futureDate : null
   }
 
@@ -98,13 +100,20 @@ function parseDateTime(args: Record<string, any>): Date | null {
     if (!Number.isNaN(parsed.getTime())) baseDate = parsed
   }
 
-  // FORGIVING FALLBACK: the customer confirmed a visit but the date/time couldn't
-  // be parsed (weak model output). Default to tomorrow 11 AM IST rather than failing
-  // the whole booking — the broker can adjust later, and the appointment IS captured.
   if (!baseDate) {
-    baseDate = new Date(Date.now() + 24 * 60 * 60 * 1000)
-    baseDate.setUTCHours(11 - 5, 30 - 30 < 0 ? 0 : 0, 0, 0) // 11:00 AM IST
-    return isDateSane(baseDate) ? baseDate : null
+    // A specific time but NO date → assume TODAY; the time-application block below rolls
+    // it to tomorrow only if that time has already passed. This fixes a bare "11:30"
+    // being scheduled for TOMORROW instead of today. Only when neither a usable date NOR
+    // a time was given do we fall back to tomorrow ~11:30 IST (forgiving default so a
+    // confirmed visit is still captured).
+    const timeProvided = !!(args.preferred_time || args.time || args.callback_time)
+    if (timeProvided) {
+      baseDate = new Date()
+    } else {
+      baseDate = new Date(Date.now() + 24 * 60 * 60 * 1000)
+      baseDate.setUTCHours(6, 0, 0, 0) // tomorrow 11:30 AM IST
+      return isDateSane(baseDate) ? baseDate : null
+    }
   }
 
   if (baseDate) {

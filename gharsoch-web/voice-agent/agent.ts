@@ -177,7 +177,10 @@ export function buildTools(deps: ToolDeps): llm.ToolContext {
 
     mark_wrong_number: llm.tool({
       description:
-        'Call when the person says it is a wrong number or they are NOT the intended customer. Logs it and ends the call.',
+        'Call ONLY when a real person EXPLICITLY says it is a wrong number, or clearly says they ' +
+        'do not know us / never enquired. Do NOT use for unclear, one-word, garbled, or automated/ ' +
+        'voicemail/call-screening responses — for those use log_call_outcome("no_answer") instead. ' +
+        'When in doubt, it is NOT a wrong number. Logs it and ends the call.',
       parameters: z.object({ notes: z.string().nullish() }),
       execute: async (args) => {
         const result = await callBusinessTool(deps, 'mark_wrong_number', args)

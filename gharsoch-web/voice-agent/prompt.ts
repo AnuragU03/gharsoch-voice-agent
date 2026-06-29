@@ -95,6 +95,31 @@ const CALL_OBJECTIVES: Record<CallType, string> = {
     'A general warm follow-up. You have new property options to share — one concrete hook, requirement refresh, invite to the office.',
 }
 
+/**
+ * Build a calendar reference for the next 14 days so the LLM never guesses day-of-week.
+ * Uses a clear tabular format that's easy for the model to reference.
+ */
+function buildUpcomingCalendar(): string {
+  const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+  const months = ['January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December']
+  const now = new Date()
+  // Use IST (UTC+5:30)
+  const istOffset = 5.5 * 60 * 60 * 1000
+  const istNow = new Date(now.getTime() + istOffset + now.getTimezoneOffset() * 60 * 1000)
+  const lines: string[] = []
+  for (let i = 0; i < 14; i++) {
+    const d = new Date(istNow)
+    d.setDate(d.getDate() + i)
+    const dayName = days[d.getDay()]
+    const date = d.getDate()
+    const month = months[d.getMonth()]
+    const label = i === 0 ? ' ← TODAY' : i === 1 ? ' ← tomorrow' : ''
+    lines.push(`  ${date} ${month} = ${dayName}${label}`)
+  }
+  return lines.join('\n')
+}
+
 function fill(template: string, vars: Record<string, string> = {}): string {
   return template.replace(/\{\{(\w+)\}\}/g, (_m, k) => (vars[k] ?? '').toString())
 }
@@ -106,6 +131,10 @@ function baseTemplate(): string {
 You are {{broker_name}} from {{agency_name}}, Mumbai. Warm follow-up call to {{customer_name}} ({{customer_phone}}).
 
 Today: {{today_human}} | Office: {{office_address}} | Phone: {{broker_phone}}
+
+## DATE REFERENCE (use this — do NOT guess days)
+{{upcoming_calendar}}
+IMPORTANT: When the customer mentions a day name (e.g. "Friday", "शुक्रवार") or a date, ALWAYS cross-check against the calendar above. Never guess or compute day-of-week yourself — use ONLY this reference.
 
 ## YOUR OBJECTIVE FOR THIS CALL
 {{call_objective}}
@@ -189,7 +218,14 @@ When your objective is done (appointment booked, callback set, or customer has c
   NEVER say anything after \`end_call\`. NEVER skip any of these three tools.
 
 ## Time validation
-Today is {{today_human}}. If the customer suggests a time already passed today, ask for a later/next-day time. Only accept future slots.
+Today is {{today_human}}. Use the DATE REFERENCE calendar above to resolve day names to actual dates. If the customer suggests a time already passed today, ask for a later/next-day time. Only accept future slots. When confirming an appointment day, ALWAYS state BOTH the day name AND the date (e.g. "Friday 26 June") so the customer can verify.
+When passing a time, include the part of day so morning is never read as evening: send "8 AM" / "subah 8", "2 PM" / "dopahar 2" — never a bare "8".
+
+## Booking protocol — STRICT (prevents duplicate/conflicting appointments)
+- Lock in EXACTLY ONE date and ONE time. Confirm it back to the customer ("Saturday, 4 July at 11 AM — sahi hai?") and get a clear yes BEFORE calling any booking tool.
+- Call \`book_appointment\` ONCE per call. NEVER announce two different dates/times in the same confirmation.
+- If the customer changes the day/time AFTER you already booked, call \`reschedule_appointment\` with the new time — do NOT call \`book_appointment\` again (that creates duplicates).
+- If a tool replies \`slot_unavailable\`, it returns alternative times — read those alternatives to the customer and let them pick one; do not invent slots.
 
 ## Customer memory
 {{customer_memory}}
@@ -213,6 +249,7 @@ export function buildSystemPrompt(ctx: PromptContext): string {
     customer_name: ctx.customerName,
     customer_phone: ctx.customerPhone,
     today_human: ctx.todayHuman,
+    upcoming_calendar: buildUpcomingCalendar(),
     call_objective: objective,
     customer_memory: memory,
   })

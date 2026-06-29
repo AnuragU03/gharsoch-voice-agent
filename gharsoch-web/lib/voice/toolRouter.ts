@@ -14,6 +14,31 @@ import { istDateParts, istWeekday } from '@/lib/istTime'
 
 const DB_NAME = process.env.MONGODB_DB || 'test'
 
+/**
+ * Per-call cache for resolveVoiceCallContext. The call doc and lead don't change
+ * mid-call so we cache after the first resolution to eliminate repeated Atlas queries.
+ * Key: voiceCallId. TTL: not needed — each call object is short-lived.
+ */
+const voiceCallContextCache = new Map<string, Awaited<ReturnType<typeof resolveVoiceCallContext>>>()
+
+/**
+ * Cached wrapper around resolveVoiceCallContext. Saves 2 MongoDB reads (calls + leads)
+ * on every tool invocation after the first one — typically saves 200-500ms per tool call.
+ */
+async function resolveVoiceCallContextCached(
+  voiceCallId: string,
+  metadata: Record<string, any>
+): Promise<Awaited<ReturnType<typeof resolveVoiceCallContext>>> {
+  const cached = voiceCallContextCache.get(voiceCallId)
+  if (cached) return cached
+  const result = await resolveVoiceCallContext(voiceCallId, metadata) // cache miss -> real DB call
+  if (result.lead_id) {
+    // Only cache if we resolved a valid context (lead found)
+    voiceCallContextCache.set(voiceCallId, result)
+  }
+  return result
+}
+
 const VALID_LEAD_STATUSES = ['new', 'contacted', 'hot', 'warm', 'cold', 'not_interested', 'closed', 'lost', 'booked', 'completed', 'wrong_number', 'existing_customer']
 const VALID_OUTCOMES = ['appointment_booked', 'callback_requested', 'not_interested_now', 'hard_no', 'dnc_requested', 'no_answer', 'customer_busy_reschedule', 'wrong_number', 'existing_customer']
 
@@ -122,10 +147,25 @@ function parseDateTime(args: Record<string, any>): Date | null {
       const minutes = parseInt(timeMatch[2], 10) || 0
       const ampm = (timeMatch[3] || '').toLowerCase()
 
+      // Look for an explicit part-of-day hint across all time-related args so an
+      // unqualified hour isn't blindly assumed PM. "8 बजे सुबह" must stay 8 AM, not 8 PM.
+      const timeContext = `${preferredTime} ${args.preferred_time || ''} ${args.time || ''} ${args.callback_time || ''} ${args.notes || ''} ${args.slot_chosen || ''}`.toLowerCase()
+      const morningHint = /(\bam\b|a\.m\.|subah|सुबह|savere|सवेरे|morning|forenoon)/.test(timeContext)
+      const eveningHint = /(\bpm\b|p\.m\.|shaam|शाम|sham|evening|raat|रात|night|dopahar|दोपहर|afternoon|noon)/.test(timeContext)
+
       if (ampm === 'pm' && hours < 12) hours += 12
-      if (ampm === 'am' && hours === 12) hours = 0
-      // No am/pm given and hour is 1-8 → assume PM (afternoon/evening visit)
-      if (!ampm && hours >= 1 && hours <= 8) hours += 12
+      else if (ampm === 'am' && hours === 12) hours = 0
+      else if (!ampm) {
+        // No am/pm token on the number itself — prefer an explicit part-of-day hint,
+        // then fall back to "1-8 means afternoon/evening" for a typical site visit.
+        if (morningHint) {
+          if (hours === 12) hours = 0 // "12 subah" → 12 AM
+        } else if (eveningHint) {
+          if (hours < 12) hours += 12
+        } else if (hours >= 1 && hours <= 8) {
+          hours += 12
+        }
+      }
 
       baseDate.setUTCHours(hours - 5, minutes - 30, 0, 0)
       if (baseDate < new Date()) baseDate = new Date(baseDate.getTime() + 24 * 60 * 60 * 1000)
@@ -166,7 +206,7 @@ async function getBroker(db: any, brokerId: string | null) {
 }
 
 async function getCustomerContext(payload: VoiceToolPayload) {
-  const { broker_id, lead } = await resolveVoiceCallContext(payload.voiceCallId, payload.metadata)
+  const { broker_id, lead } = await resolveVoiceCallContextCached(payload.voiceCallId, payload.metadata)
   if (!lead || !broker_id) throw new Error('Could not resolve customer context.')
 
   const aliasedLead = applyLeadAliases(lead)
@@ -179,7 +219,7 @@ async function getCustomerContext(payload: VoiceToolPayload) {
 
 async function bookAppointment(payload: VoiceToolPayload) {
   const db = await getDb()
-  const { broker_id, lead_id, lead, call_doc_id, call } = await resolveVoiceCallContext(payload.voiceCallId, payload.metadata)
+  const { broker_id, lead_id, lead, call_doc_id, call } = await resolveVoiceCallContextCached(payload.voiceCallId, payload.metadata)
   if (!lead_id || !lead) throw new Error('Could not resolve lead context to book appointment.')
 
   // Broker fallback: lead.broker_id → resolved broker_id → DEFAULT_BROKER_ID env.
@@ -197,33 +237,88 @@ async function bookAppointment(payload: VoiceToolPayload) {
     throw new Error('Could not parse appointment time. Send scheduled_at as an ISO datetime or preferred_date plus preferred_time.')
   }
 
-  const appointment = await appointmentService.create({
-    lead_id,
-    property_id: validPropertyId,
-    scheduled_at: scheduledAt.toISOString(),
-    status: 'scheduled',
-    notes: payload.args.notes || payload.args.slot_chosen || '',
-    broker_id: resolvedBrokerId,
-    duration_minutes: Number(payload.args.duration_minutes || 60),
-    buffer_minutes: Number(payload.args.buffer_minutes || 15),
-    booking_source: 'voice_tool',
-  })
-
-  // Immediately mark the lead as booked so the pipeline + appointment views reflect
-  // the confirmation without waiting for log_call_outcome.
-  await db.collection('leads').updateOne(leadQuery(lead_id), {
-    $set: { status: 'booked', interest_level: 'hot', next_follow_up_date: null, updated_at: new Date() },
-  })
-
-  if (call_doc_id) {
-    await db.collection('calls').updateOne(
-      { _id: new ObjectId(call_doc_id) },
-      { $set: { appointment_id: appointment._id, call_outcome: 'appointment_booked', updated_at: new Date() } }
-    )
+  // Conflict → return the suggested alternative slots so the agent can offer them
+  // instead of dead-ending with a raw "Tool failed" (fix: slot-unavailable spiral).
+  const conflictResult = (err: unknown) => {
+    if (err instanceof AppointmentConflictError) {
+      const alternatives = err.alternatives
+        .map((iso) => new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', hour: 'numeric', minute: '2-digit', hour12: true }))
+        .join(', ')
+      return { status: 'slot_unavailable', message: `That time is already taken. Offer the customer one of these instead: ${alternatives || 'ask for another day or time'}.`, alternatives: err.alternatives }
+    }
+    return null
   }
 
-  // WhatsApp confirmation is sent centrally by appointmentService.create (idempotent),
-  // so both the manual and voice booking paths behave identically. No send here.
+  // ── De-dupe guard: ONE call → ONE appointment ──────────────────────────────
+  // The LLM sometimes calls book_appointment several times in a single conversation
+  // (once per date it restates), which previously created 2-3 conflicting appointments
+  // for the same customer. If this call already booked, UPDATE that appointment to the
+  // latest confirmed time instead of inserting another. We re-read appointment_id fresh
+  // from the call doc (not the per-call cache) because the prior booking just set it.
+  let existingApptId: string | null = null
+  if (call_doc_id) {
+    const freshCall = await db.collection('calls').findOne(
+      { _id: new ObjectId(call_doc_id) },
+      { projection: { appointment_id: 1 } }
+    )
+    if (freshCall?.appointment_id) existingApptId = String(freshCall.appointment_id)
+  }
+
+  if (existingApptId) {
+    try {
+      await appointmentService.update(existingApptId, {
+        scheduled_at: scheduledAt,
+        status: 'scheduled',
+        ...(validPropertyId ? { property_id: validPropertyId } : {}),
+      } as any)
+    } catch (err) {
+      const c = conflictResult(err)
+      if (c) return c
+      throw err
+    }
+    const updated = await db.collection('appointments').findOne({ _id: new ObjectId(existingApptId) })
+    return {
+      status: 'confirmed',
+      appointment_id: existingApptId,
+      scheduled_at: updated?.scheduled_at,
+      ends_at: updated?.ends_at,
+      message: `Appointment updated to ${new Date(updated?.scheduled_at || scheduledAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST.`,
+    }
+  }
+
+  let appointment
+  try {
+    appointment = await appointmentService.create({
+      lead_id,
+      property_id: validPropertyId,
+      scheduled_at: scheduledAt.toISOString(),
+      status: 'scheduled',
+      notes: payload.args.notes || payload.args.slot_chosen || '',
+      broker_id: resolvedBrokerId,
+      duration_minutes: Number(payload.args.duration_minutes || 60),
+      buffer_minutes: Number(payload.args.buffer_minutes || 15),
+      booking_source: 'voice_tool',
+    })
+  } catch (err) {
+    const c = conflictResult(err)
+    if (c) return c
+    throw err
+  }
+
+  // Mark the lead booked + link the appointment to this call. We AWAIT the call-doc
+  // update (not fire-and-forget) so a follow-up book_appointment in the SAME call sees
+  // appointment_id and de-dupes via the guard above.
+  await Promise.all([
+    db.collection('leads').updateOne(leadQuery(lead_id), {
+      $set: { status: 'booked', interest_level: 'hot', next_follow_up_date: null, updated_at: new Date() },
+    }),
+    call_doc_id
+      ? db.collection('calls').updateOne(
+          { _id: new ObjectId(call_doc_id) },
+          { $set: { appointment_id: appointment._id, call_outcome: 'appointment_booked', updated_at: new Date() } }
+        )
+      : Promise.resolve(),
+  ]).catch((err) => console.error('[bookAppointment] post-booking writes failed:', (err as Error).message))
 
   return {
     status: 'confirmed',
@@ -236,7 +331,7 @@ async function bookAppointment(payload: VoiceToolPayload) {
 
 async function requestCallback(payload: VoiceToolPayload) {
   const db = await getDb()
-  const { lead_id } = await resolveVoiceCallContext(payload.voiceCallId, payload.metadata)
+  const { lead_id } = await resolveVoiceCallContextCached(payload.voiceCallId, payload.metadata)
   if (!lead_id) throw new Error('Could not resolve lead context to schedule callback.')
 
   const callbackAt = parseDateTime({
@@ -267,7 +362,7 @@ async function requestCallback(payload: VoiceToolPayload) {
 
 async function updateLeadStatus(payload: VoiceToolPayload, forcedStatus?: string) {
   const db = await getDb()
-  const { lead_id } = await resolveVoiceCallContext(payload.voiceCallId, payload.metadata)
+  const { lead_id } = await resolveVoiceCallContextCached(payload.voiceCallId, payload.metadata)
   if (!lead_id) throw new Error('Could not resolve lead context to update status.')
 
   const newStatus = forcedStatus || payload.args.new_status || payload.args.status
@@ -289,7 +384,7 @@ async function updateLeadStatus(payload: VoiceToolPayload, forcedStatus?: string
 
 async function logCallOutcome(payload: VoiceToolPayload, forcedOutcome?: string) {
   const db = await getDb()
-  const { lead_id, call_doc_id } = await resolveVoiceCallContext(payload.voiceCallId, payload.metadata)
+  const { lead_id, call_doc_id } = await resolveVoiceCallContextCached(payload.voiceCallId, payload.metadata)
   const outcome = forcedOutcome || payload.args.outcome
   if (!outcome || !VALID_OUTCOMES.includes(outcome)) throw new Error(`Invalid outcome "${outcome}".`)
 
@@ -329,7 +424,7 @@ async function logCallOutcome(payload: VoiceToolPayload, forcedOutcome?: string)
 
 async function saveConversationSummary(payload: VoiceToolPayload) {
   const db = await getDb()
-  const { lead_id, call_doc_id } = await resolveVoiceCallContext(payload.voiceCallId, payload.metadata)
+  const { lead_id, call_doc_id } = await resolveVoiceCallContextCached(payload.voiceCallId, payload.metadata)
   const summary = payload.args.summary || payload.args.notes || ''
   const outcome = payload.args.outcome || ''
 
@@ -368,7 +463,7 @@ async function saveConversationSummary(payload: VoiceToolPayload) {
 
 async function sendWhatsapp(payload: VoiceToolPayload) {
   const db = await getDb()
-  const { broker_id, lead_id, lead, call_doc_id } = await resolveVoiceCallContext(payload.voiceCallId, payload.metadata)
+  const { broker_id, lead_id, lead, call_doc_id } = await resolveVoiceCallContextCached(payload.voiceCallId, payload.metadata)
   if (!lead_id || !lead) throw new Error('Could not resolve lead context to send WhatsApp.')
   if (!lead.phone) throw new Error('Lead has no phone number.')
 
@@ -408,7 +503,7 @@ async function sendWhatsapp(payload: VoiceToolPayload) {
 
 async function logObjection(payload: VoiceToolPayload) {
   const db = await getDb()
-  const { call_doc_id } = await resolveVoiceCallContext(payload.voiceCallId, payload.metadata)
+  const { call_doc_id } = await resolveVoiceCallContextCached(payload.voiceCallId, payload.metadata)
   if (!call_doc_id) throw new Error('Could not resolve call context to log objection.')
 
   await db.collection('calls').updateOne(
@@ -431,7 +526,7 @@ async function logObjection(payload: VoiceToolPayload) {
 
 async function flagEscalation(payload: VoiceToolPayload) {
   const db = await getDb()
-  const { broker_id, lead_id, call_doc_id } = await resolveVoiceCallContext(payload.voiceCallId, payload.metadata)
+  const { broker_id, lead_id, call_doc_id } = await resolveVoiceCallContextCached(payload.voiceCallId, payload.metadata)
   if (!lead_id) throw new Error('Could not resolve lead context to flag escalation.')
 
   if (call_doc_id) {
@@ -483,7 +578,7 @@ async function findActiveAppointment(db: any, payload: VoiceToolPayload, lead_id
 /** Restored Vapi-era tool: live property search against real inventory. */
 async function searchProperties(payload: VoiceToolPayload) {
   const db = await getDb()
-  const { lead } = await resolveVoiceCallContext(payload.voiceCallId, payload.metadata)
+  const { lead } = await resolveVoiceCallContextCached(payload.voiceCallId, payload.metadata)
 
   const location = payload.args.location || payload.args.location_pref || lead?.location_pref || ''
   const propertyType = payload.args.property_type || payload.args.bhk || ''
@@ -520,7 +615,7 @@ async function searchProperties(payload: VoiceToolPayload) {
 /** Restored: reschedule the lead's upcoming appointment (policy-checked, calendar + WhatsApp synced). */
 async function rescheduleAppointment(payload: VoiceToolPayload) {
   const db = await getDb()
-  const { lead_id, lead } = await resolveVoiceCallContext(payload.voiceCallId, payload.metadata)
+  const { lead_id, lead } = await resolveVoiceCallContextCached(payload.voiceCallId, payload.metadata)
   if (!lead_id || !lead) throw new Error('Could not resolve lead context to reschedule.')
 
   const appointment = await findActiveAppointment(db, payload, lead_id, null)
@@ -575,7 +670,7 @@ async function rescheduleAppointment(payload: VoiceToolPayload) {
 /** Restored: cancel the lead's upcoming appointment (calendar removed, WhatsApp ack). */
 async function cancelAppointment(payload: VoiceToolPayload) {
   const db = await getDb()
-  const { lead_id, lead } = await resolveVoiceCallContext(payload.voiceCallId, payload.metadata)
+  const { lead_id, lead } = await resolveVoiceCallContextCached(payload.voiceCallId, payload.metadata)
   if (!lead_id || !lead) throw new Error('Could not resolve lead context to cancel appointment.')
 
   const appointment = await findActiveAppointment(db, payload, lead_id, null)
@@ -613,7 +708,7 @@ async function cancelAppointment(payload: VoiceToolPayload) {
 /** Restored: confirm attendance on the upcoming appointment (reminder-call flow). */
 async function confirmAppointment(payload: VoiceToolPayload) {
   const db = await getDb()
-  const { lead_id } = await resolveVoiceCallContext(payload.voiceCallId, payload.metadata)
+  const { lead_id } = await resolveVoiceCallContextCached(payload.voiceCallId, payload.metadata)
   if (!lead_id) throw new Error('Could not resolve lead context to confirm appointment.')
 
   const appointment = await findActiveAppointment(db, payload, lead_id, null)
@@ -672,12 +767,17 @@ export async function dispatchVoiceTool(payload: VoiceToolPayload) {
   const toolName = payload.toolName.replace(/-/g, '_')
   let result: any
 
+  // Clear cache when the call ends to avoid stale data in long-running workers
+  if (toolName === 'end_call') {
+    voiceCallContextCache.delete(payload.voiceCallId)
+  }
+
   switch (toolName) {
     case 'get_customer_context':
       result = await getCustomerContext(payload)
       break
     case 'check_availability': {
-      const { broker_id } = await resolveVoiceCallContext(payload.voiceCallId, payload.metadata)
+      const { broker_id } = await resolveVoiceCallContextCached(payload.voiceCallId, payload.metadata)
       if (!broker_id) throw new Error('Could not resolve broker context.')
       result = await availabilityService.getAvailabilityString(broker_id, payload.args.preferred_day)
       break
@@ -738,11 +838,13 @@ export async function dispatchVoiceTool(payload: VoiceToolPayload) {
       throw new Error(`Unsupported voice tool: ${payload.toolName}`)
   }
 
-  await recordVoiceToolEvent(payload.voiceCallId, {
+  // Fire-and-forget: recordVoiceToolEvent is audit logging only — the customer
+  // should not wait for this MongoDB write to complete before hearing the response.
+  void recordVoiceToolEvent(payload.voiceCallId, {
     tool_name: payload.toolName,
     success: true,
     result_summary: typeof result === 'string' ? result : JSON.stringify(result).slice(0, 500),
-  })
+  }).catch((err) => console.error('[toolRouter] recordVoiceToolEvent failed:', (err as Error).message))
 
   return result
 }

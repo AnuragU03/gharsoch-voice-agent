@@ -126,8 +126,8 @@ export async function runAppointmentGuardian(): Promise<{ runId: string; output?
       const skippedReminders: Array<{ lead_id: string; reason: string }> = []
 
       for (const appt of dueAppointments as any[]) {
-        const lead = appt.lead_id ? await ctx.db.findOne('leads', { _id: new ObjectId(String(appt.lead_id)) }) : null
-        const property = appt.property_id ? await ctx.db.findOne('properties', { _id: new ObjectId(String(appt.property_id)) }) : null
+        const lead = appt.lead_id ? await ctx.db.findOne('leads', { _id: new ObjectId(String(appt.lead_id)), is_deleted: { $ne: true } }) : null
+        const property = appt.property_id ? await ctx.db.findOne('properties', { _id: new ObjectId(String(appt.property_id)), is_deleted: { $ne: true } }) : null
 
         if (!lead || !property) {
           await ctx.act('reminder_skip', `Skipping appt ${appt._id} — missing lead or property`, {

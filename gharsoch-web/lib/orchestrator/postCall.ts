@@ -58,6 +58,9 @@ export async function reconcilePostCall(callId: string): Promise<ReconcileResult
   let lead = leadId && ObjectId.isValid(leadId)
     ? await leads.findOne({ _id: new ObjectId(leadId) })
     : null
+  // If the linked lead was soft-deleted, fall through to the active-by-phone
+  // lookup below so we reconcile onto the live record, not a tombstone.
+  if (lead && lead.is_deleted === true) lead = null
 
   if (!lead && call.lead_phone) {
     const last10 = String(call.lead_phone).replace(/\D/g, '').slice(-10)

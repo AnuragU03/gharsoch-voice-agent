@@ -177,13 +177,21 @@ export async function resolveVoiceCallContext(
 
   if (lead_id) {
     lead = await db.collection('leads').findOne(objectIdQuery(lead_id))
+    // If the id resolves to a SOFT-DELETED lead (e.g. a re-seed/duplicate created a
+    // fresh live record for the same person), treat it as not-found so we fall through
+    // to the active-by-phone lookup below — otherwise booking throws "Lead not found"
+    // and tools operate on a dead record.
+    if (lead && lead.is_deleted === true) lead = null
     if (lead && !broker_id && lead.broker_id) broker_id = String(lead.broker_id)
   }
 
   if (!lead && (metadata.customer_phone || call?.lead_phone)) {
-    lead = await db.collection('leads').findOne({ phone: metadata.customer_phone || call.lead_phone })
+    lead = await db.collection('leads').findOne({
+      phone: metadata.customer_phone || call.lead_phone,
+      is_deleted: { $ne: true },
+    })
     if (lead) {
-      lead_id = String(lead._id)
+      lead_id = String(lead._id)   // correct lead_id to the live record
       if (!broker_id && lead.broker_id) broker_id = String(lead.broker_id)
     }
   }

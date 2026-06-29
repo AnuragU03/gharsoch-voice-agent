@@ -156,12 +156,19 @@ const SAMPLE_LEADS = [
   }),
 ]
 
-// Clear existing demo leads and reseed
-const del = await db.collection('leads').deleteMany({ is_demo: true })
-console.log(`Deleted ${del.deletedCount} existing demo leads`)
-
-const result = await db.collection('leads').insertMany(SAMPLE_LEADS)
-console.log(`\n✓ Seeded ${result.insertedCount} sample leads:`)
+// Upsert demo leads BY PHONE (stable _id, no orphaned dependents on re-run)
+const ops = SAMPLE_LEADS.map((l) => {
+  const { created_at, ...set } = l
+  return {
+    updateOne: {
+      filter: { phone: l.phone },
+      update: { $set: { ...set, is_deleted: false }, $setOnInsert: { created_at: created_at || new Date() } },
+      upsert: true,
+    },
+  }
+})
+const result = await db.collection('leads').bulkWrite(ops)
+console.log(`\n✓ Seeded ${result.upsertedCount} new + ${result.modifiedCount} updated sample leads:`)
 for (const lead of SAMPLE_LEADS) {
   console.log(`  - ${lead.name.padEnd(18)} status=${lead.status.padEnd(10)} ${lead.builder_interest}`)
 }

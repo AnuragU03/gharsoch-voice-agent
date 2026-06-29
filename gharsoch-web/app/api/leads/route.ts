@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getCollection } from '@/lib/mongodb'
 import { createLead } from '@/lib/services/leadService'
+import { softDeleteLeadsCascade, softDeleteAllLeadsCascade } from '@/lib/services/leadCascade'
 import { ObjectId } from 'mongodb'
 import type { Lead } from '@/models/Lead'
 import { authErrorResponse, requireRole, requireSession } from '@/lib/auth'
@@ -145,12 +146,13 @@ export async function DELETE(request: NextRequest) {
     const id = searchParams.get('id')
     const all = searchParams.get('all')
 
-    const leads = await getCollection('leads')
+    // Soft-delete + cascade (never hard-delete — that orphaned appointments/calls/
+    // action-items and left stuck lead_locks). See lib/services/leadCascade.ts.
 
     // Delete all
     if (all === 'true') {
-      const result = await leads.deleteMany({})
-      return NextResponse.json({ success: true, deletedCount: result.deletedCount })
+      const { leads_deleted } = await softDeleteAllLeadsCascade()
+      return NextResponse.json({ success: true, deletedCount: leads_deleted })
     }
 
     // Bulk delete by ids (from request body)
@@ -161,13 +163,13 @@ export async function DELETE(request: NextRequest) {
       if (!ids.length) {
         return NextResponse.json({ success: false, error: 'id or ids is required' }, { status: 400 })
       }
-      const result = await leads.deleteMany({ _id: { $in: ids.map(i => new ObjectId(i)) } })
-      return NextResponse.json({ success: true, deletedCount: result.deletedCount })
+      const { leads_deleted } = await softDeleteLeadsCascade(ids)
+      return NextResponse.json({ success: true, deletedCount: leads_deleted })
     }
 
     // Single delete
-    const result = await leads.deleteOne({ _id: new ObjectId(id) })
-    if (result.deletedCount === 0) {
+    const { leads_deleted } = await softDeleteLeadsCascade([id])
+    if (leads_deleted === 0) {
       return NextResponse.json({ success: false, error: 'Lead not found' }, { status: 404 })
     }
 

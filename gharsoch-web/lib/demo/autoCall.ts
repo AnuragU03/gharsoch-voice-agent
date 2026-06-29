@@ -81,9 +81,10 @@ export async function runDemoAutoCall(): Promise<void> {
     const leads = await getCollection('leads')
     const properties = await getCollection('properties')
 
-    // ── Step 1: Delete ALL existing leads (clean slate) ───────────────────
-    const deleteResult = await leads.deleteMany({})
-    console.log(`[startup] ✓ deleted all existing leads (${deleteResult.deletedCount} removed)`)
+    // ── Step 1: (no wipe) ─────────────────────────────────────────────────
+    // Previously this did leads.deleteMany({}) on every boot, which wiped the
+    // WHOLE leads collection and orphaned every appointment/call. Demo leads are
+    // now upserted by phone below (stable _id), so no destructive reset is needed.
 
     // ── Step 2: Seed fresh demo warm leads ────────────────────────────────
     const powaiProp: any = await properties.findOne({
@@ -179,10 +180,17 @@ export async function runDemoAutoCall(): Promise<void> {
         updated_at: now,
       }
 
-      const r = await leads.insertOne(leadDoc)
-      const leadId = String(r.insertedId)
+      // Upsert by phone → stable _id across reboots (no orphaned dependents).
+      const { created_at, ...leadSet } = leadDoc
+      await leads.updateOne(
+        { phone: demo.phone },
+        { $set: { ...leadSet, is_deleted: false, updated_at: now }, $setOnInsert: { created_at: now } },
+        { upsert: true }
+      )
+      const seeded = await leads.findOne({ phone: demo.phone }, { projection: { _id: 1 } })
+      const leadId = String(seeded!._id)
       leadIds.push(leadId)
-      console.log(`[startup] ✓ seeded lead: ${demo.name} (${demo.phone}) — ${demo.builder_interest}`)
+      console.log(`[startup] ✓ upserted demo lead: ${demo.name} (${demo.phone}) — ${demo.builder_interest}`)
     }
 
     // ── Step 3: Trigger sequential voice calls ────────────────────────────

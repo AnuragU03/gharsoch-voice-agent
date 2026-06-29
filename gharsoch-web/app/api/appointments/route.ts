@@ -219,11 +219,14 @@ export async function DELETE(request: NextRequest) {
     const all = searchParams.get('all')
 
     const appointments = await getCollection('appointments')
+    // Soft-delete (set is_deleted + deleted_at, cancel) — never hard-delete.
+    const now = new Date()
+    const softDelete = { $set: { is_deleted: true, deleted_at: now, status: 'cancelled', updated_at: now } }
 
     // Delete all
     if (all === 'true') {
-      const result = await appointments.deleteMany({})
-      return NextResponse.json({ success: true, deletedCount: result.deletedCount })
+      const result = await appointments.updateMany({ is_deleted: { $ne: true } }, softDelete)
+      return NextResponse.json({ success: true, deletedCount: result.modifiedCount })
     }
 
     // Bulk delete by ids (from request body)
@@ -234,8 +237,11 @@ export async function DELETE(request: NextRequest) {
       if (!ids.length) {
         return NextResponse.json({ success: false, error: 'id or ids is required' }, { status: 400 })
       }
-      const result = await appointments.deleteMany({ _id: { $in: ids.map(i => new ObjectId(i)) } })
-      return NextResponse.json({ success: true, deletedCount: result.deletedCount })
+      const result = await appointments.updateMany(
+        { _id: { $in: ids.map(i => new ObjectId(i)) }, is_deleted: { $ne: true } },
+        softDelete
+      )
+      return NextResponse.json({ success: true, deletedCount: result.modifiedCount })
     }
 
     // Single delete — clean up calendar first
@@ -255,7 +261,7 @@ export async function DELETE(request: NextRequest) {
       }
     }
 
-    await appointments.deleteOne({ _id: new ObjectId(id) })
+    await appointments.updateOne({ _id: new ObjectId(id) }, softDelete)
     return NextResponse.json({ success: true })
   } catch (error) {
     const authResponse = authErrorResponse(error)

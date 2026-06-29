@@ -1,6 +1,7 @@
 import clientPromise, { getCollection } from '@/lib/mongodb';
 import { Client } from '@/models/Client';
 import { ObjectId } from 'mongodb';
+import { softDeleteLeadDependents } from '@/lib/services/leadCascade';
 
 const DB_NAME = process.env.MONGODB_DB || 'test';
 const COLLECTION = 'clients';
@@ -97,13 +98,8 @@ export const clientService = {
     return clients.map(serializeClient);
   },
 
-  async deleteClient(id: string): Promise<void> {
-    const mongo = await clientPromise;
-    const db = mongo.db(DB_NAME);
-    const collection = db.collection<Client>(COLLECTION);
-
-    await collection.deleteOne({ _id: new ObjectId(id) });
-  },
+  // NOTE: hard `deleteClient` removed — it bypassed softDeleteClientCascade and
+  // orphaned dependents. Use deleteClientAction → softDeleteClientCascade instead.
 };
 
 /**
@@ -184,6 +180,13 @@ export async function softDeleteClientCascade(
       { lead_id: { $in: leadIdsAny }, superseded: { $ne: true } },
       { $set: { superseded: true, superseded_at: now } }
     );
+  }
+
+  // STEP 3b: Clean the REST of the dependent graph for these leads
+  // (action_items, payments, whatsapp_log, agent_conversations, holds, locks, …)
+  // so a client delete leaves no orphans either.
+  if (leadIdsAny.length > 0) {
+    await softDeleteLeadDependents(leadIdsAny, now);
   }
 
   // STEP 4: Soft-delete the CLIENT itself (last)

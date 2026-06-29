@@ -1,5 +1,6 @@
 import { AccessToken, RoomServiceClient, SipClient } from 'livekit-server-sdk'
 import type { Room, SIPParticipantInfo } from 'livekit-server-sdk'
+import { ObjectId } from 'mongodb'
 import { getCollection } from '@/lib/mongodb'
 import { startCallRecording } from '@/lib/voiceRecording'
 
@@ -243,6 +244,45 @@ export async function triggerOutboundCall(
       error: { message: 'customerPhone is required', name: 'ValidationError' },
     })
     return { success: false, status: 'validation_error', error: 'customerPhone is required' }
+  }
+
+  // ── Central dial guard ────────────────────────────────────────────────────
+  // Single chokepoint: NO caller (cron, campaign, manual, event) can dial a lead
+  // that must not be called. Refuses deleted / DND / DNC always; refuses terminal
+  // statuses only for AUTOMATED call types (a manual "call now" can still override).
+  // Fail-OPEN on a guard error so a DB hiccup never breaks the dial path.
+  if (params.leadId && ObjectId.isValid(params.leadId)) {
+    try {
+      const leadsCol = await getCollection('leads')
+      const lead = await leadsCol.findOne(
+        { _id: new ObjectId(params.leadId) },
+        { projection: { is_deleted: 1, dnd_status: 1, dnc_flag: 1, status: 1 } }
+      )
+      let blockReason: string | null = null
+      if (lead) {
+        const callType = (params.callType || '').toLowerCase()
+        const isManual = callType.includes('manual')
+        const terminal = ['closed', 'lost', 'not_interested', 'wrong_number']
+        if (lead.is_deleted === true) blockReason = 'lead_deleted'
+        else if (lead.dnd_status === true) blockReason = 'lead_dnd'
+        else if ((lead as any).dnc_flag === true) blockReason = 'lead_dnc'
+        else if (!isManual && terminal.includes(String(lead.status || '').toLowerCase())) blockReason = `lead_${lead.status}`
+      }
+      if (blockReason) {
+        const callDocId = await insertCallRecord(params, roomName, 'blocked', 'blocked', `dial blocked: ${blockReason}`)
+        opts?.logHook?.({
+          stage: 'validation_error',
+          operation: 'triggerOutboundCall',
+          endpoint,
+          timestamp: new Date().toISOString(),
+          error: { message: `dial blocked: ${blockReason}`, name: 'DialBlocked' },
+          request: { roomName, customerPhoneMasked: maskPhone(params.customerPhone), leadId: params.leadId },
+        })
+        return { success: false, callId: roomName, voiceCallId: roomName, roomName, callDocId, status: 'blocked', error: `Dial blocked: ${blockReason}` }
+      }
+    } catch (err) {
+      console.error('[voiceRuntime] dial guard check failed (proceeding):', (err as Error).message)
+    }
   }
 
   // ── Proceed to config check and dial ──────────────────────────────────

@@ -45,6 +45,7 @@ export const clientService = {
     const newClient: Client = {
       ...data,
       conversion_status: 'pending',
+      is_deleted: false,   // explicit so the partial-unique {broker_id,phone} index applies
       created_at: new Date(),
       updated_at: new Date(),
       broker_id: data.broker_id,

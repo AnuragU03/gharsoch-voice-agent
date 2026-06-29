@@ -76,7 +76,6 @@ export const config = {
      * Match all paths EXCEPT:
      * - /api/auth/*      (NextAuth endpoints)
      * - /api/cron/*      (secured by x-cron-secret)
-     * - /api/vapi/*      (secured by Vapi signature in Phase 12)
      * - /api/voice/*     (secured by VOICE_RUNTIME_SECRET)
      * - /api/demo/*      (startup hook + internal demo endpoints)
      * - /api/health      (public health check)
@@ -84,6 +83,6 @@ export const config = {
      * - /_next/*         (Next.js internals)
      * - /favicon.ico, /robots.txt, etc.
      */
-    '/((?!api/auth|api/cron|api/vapi|api/voice|api/demo|api/health|auth/signin|_next|favicon.ico|robots.txt).*)',
+    '/((?!api/auth|api/cron|api/voice|api/demo|api/health|auth/signin|_next|favicon.ico|robots.txt).*)',
   ],
 }

@@ -53,7 +53,6 @@ const DEFAULT_LANGUAGE = process.env.VOICE_DEFAULT_LANGUAGE || 'hi-IN'
  *    browser join link (meet.livekit.io) so a human can play the customer.
  *    Lets cron/agent/booking/calendar flows run end-to-end without a carrier.
  */
-const VOICE_TRANSPORT = (process.env.VOICE_TRANSPORT || 'sip').toLowerCase()
 
 function stripHonorifics(name: string): string {
   return name
@@ -259,63 +258,6 @@ export async function triggerOutboundCall(
       request: { roomName, customerPhoneMasked: maskPhone(params.customerPhone) },
     })
     return { success: false, callId: roomName, voiceCallId: roomName, roomName, callDocId, status: 'failed', error: configError }
-  }
-
-  // ── WebRTC test transport: no PSTN dial, browser joins as the customer ────
-  if (VOICE_TRANSPORT === 'webrtc') {
-    const callDocId = await insertCallRecord(params, roomName, 'queued', 'webrtc_ready')
-    const metadata: Record<string, any> = { ...buildRoomMetadata(params, roomName, callDocId), transport: 'webrtc' }
-    const cleanName = params.customerName ? stripHonorifics(params.customerName) : 'Customer'
-
-    try {
-      await getRoomClient().createRoom({
-        name: roomName,
-        metadata: JSON.stringify(metadata),
-        emptyTimeout: 300,
-        maxParticipants: 3,
-      })
-
-      const token = new AccessToken(LIVEKIT_API_KEY, LIVEKIT_API_SECRET, {
-        identity: `customer-${sanitizePhoneForRoom(params.customerPhone)}`,
-        name: cleanName,
-        ttl: '1h',
-      })
-      token.addGrant({ room: roomName, roomJoin: true, canPublish: true, canSubscribe: true })
-      const jwt = await token.toJwt()
-      const joinUrl = `https://meet.livekit.io/custom?liveKitUrl=${encodeURIComponent(LIVEKIT_URL)}&token=${encodeURIComponent(jwt)}`
-
-      await updateCallRecord(roomName, {
-        call_status: 'webrtc_ready',
-        status: 'webrtc_ready',
-        voice_status: 'webrtc_ready',
-        join_url: joinUrl,
-        // Pre-call brief: exactly what the agent received — surfaced in Call Review
-        call_brief: metadata,
-      })
-
-      // Recording is best-effort: no-op until Azure storage is configured.
-      void startCallRecording(roomName, callDocId)
-
-      opts?.logHook?.({
-        stage: 'response',
-        operation: 'triggerOutboundCall',
-        endpoint: 'livekit:webrtc:createRoom',
-        timestamp: new Date().toISOString(),
-        response: { ok: true, roomName, callDocId, transport: 'webrtc' },
-      })
-
-      return { success: true, callId: roomName, voiceCallId: roomName, roomName, callDocId, status: 'webrtc_ready', joinUrl }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'WebRTC room creation failed'
-      await updateCallRecord(roomName, {
-        call_status: 'failed',
-        status: 'failed',
-        voice_status: 'failed',
-        voice_error: message,
-        failure_reason: message,
-      })
-      return { success: false, callId: roomName, voiceCallId: roomName, roomName, callDocId, status: 'failed', error: message }
-    }
   }
 
   if (!SIP_OUTBOUND_TRUNK_ID && !SIP_OUTBOUND_TRUNK_NAME) {

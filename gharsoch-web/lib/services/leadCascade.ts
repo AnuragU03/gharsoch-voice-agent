@@ -68,6 +68,31 @@ export async function softDeleteLeadDependents(
       console.warn('[leadCascade] dependent cleanup step', i, 'failed (non-fatal):', r.reason?.message || r.reason)
     }
   })
+
+  // Hang up any IN-FLIGHT LiveKit room for these leads — don't leave a call running
+  // for a lead that was just deleted. endCall deletes the room + marks the call done.
+  try {
+    const callsCol = await getCollection('calls')
+    const inFlightStatuses = ['dialing', 'ringing', 'active', 'in-progress', 'queued']
+    const inFlight = await callsCol.find(
+      {
+        lead_id: { $in: both },
+        $or: [{ voice_status: { $in: inFlightStatuses } }, { status: { $in: inFlightStatuses } }],
+      },
+      { projection: { room_name: 1, voice_call_id: 1 } }
+    ).toArray()
+    if (inFlight.length) {
+      const { endCall } = await import('@/lib/voiceRuntime')
+      await Promise.allSettled(
+        inFlight.map((c: any) => {
+          const room = c.room_name || c.voice_call_id
+          return room ? endCall(String(room)) : Promise.resolve()
+        })
+      )
+    }
+  } catch (err) {
+    console.warn('[leadCascade] end in-flight calls failed (non-fatal):', (err as Error).message)
+  }
 }
 
 /**

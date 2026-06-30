@@ -285,6 +285,37 @@ export async function triggerOutboundCall(
     }
   }
 
+  // ── Trunk concurrency cap ──────────────────────────────────────────────────
+  // The Plivo SIP trunk has a finite number of channels. Multiple agents dialing at
+  // once can overrun it. Cap total in-flight outbound dials. Opt-in: set
+  // MAX_CONCURRENT_OUTBOUND > 0 to enable (default 0 = disabled, no behavior change).
+  const trunkCap = parseInt(process.env.MAX_CONCURRENT_OUTBOUND || '0', 10)
+  if (trunkCap > 0) {
+    try {
+      const calls = await getCollection('calls')
+      const since = new Date(Date.now() - 15 * 60000) // ignore stuck-forever rows
+      const inFlightStatuses = ['dialing', 'ringing', 'active', 'in-progress', 'queued']
+      const active = await calls.countDocuments({
+        direction: 'outbound',
+        created_at: { $gte: since },
+        $or: [{ voice_status: { $in: inFlightStatuses } }, { status: { $in: inFlightStatuses } }],
+      })
+      if (active >= trunkCap) {
+        opts?.logHook?.({
+          stage: 'validation_error',
+          operation: 'triggerOutboundCall',
+          endpoint,
+          timestamp: new Date().toISOString(),
+          error: { message: `trunk at capacity (${active}/${trunkCap})`, name: 'TrunkBusy' },
+          request: { roomName, customerPhoneMasked: maskPhone(params.customerPhone) },
+        })
+        return { success: false, status: 'trunk_busy', error: `Outbound trunk at capacity (${active}/${trunkCap}) — will retry next cycle` }
+      }
+    } catch (err) {
+      console.error('[voiceRuntime] trunk-cap check failed (proceeding):', (err as Error).message)
+    }
+  }
+
   // ── Proceed to config check and dial ──────────────────────────────────
   const configError = getConfigError()
   if (configError) {

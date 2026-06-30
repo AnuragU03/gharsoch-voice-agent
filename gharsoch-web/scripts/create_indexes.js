@@ -155,7 +155,9 @@ async function createIndexes() {
     try {
       const leadLocksCol = db.collection('lead_locks')
       await leadLocksCol.createIndex({ expires_at: 1 }, { expireAfterSeconds: 0 })
-      await leadLocksCol.createIndex({ lead_id: 1, acquired_by: 1 }, { unique: true })
+      // ONE lock per lead (atomic acquire relies on this). Replaces the old
+      // {lead_id, acquired_by} unique, which allowed two agents to lock the same lead.
+      await leadLocksCol.createIndex({ lead_id: 1 }, { unique: true })
       console.log('✅ lead_locks indexes created')
     } catch (err) {
       console.error('❌ Failed to create lead_locks indexes:', err.message)

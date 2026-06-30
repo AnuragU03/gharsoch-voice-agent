@@ -41,12 +41,7 @@ async function createIndexes() {
           await collection.createIndex({ is_deleted: 1, status: 1, next_follow_up_date: 1 });
           await collection.createIndex({ is_deleted: 1, interest_level: 1, updated_at: -1 });
           await collection.createIndex({ is_deleted: 1, dnd_status: 1 });
-          // At most ONE live lead per (broker, phone) — prevents duplicate-per-phone churn.
-          // Partial filter must be is_deleted:false (Mongo partial indexes don't allow $ne).
-          await collection.createIndex(
-            { broker_id: 1, phone: 1 },
-            { unique: true, partialFilterExpression: { is_deleted: false }, name: 'uniq_active_broker_phone' }
-          );
+          await collection.createIndex({ broker_id: 1, phone: 1 });
         }
 
         if (collName === 'calls') {
@@ -67,11 +62,6 @@ async function createIndexes() {
           await collection.createIndex({ phone: 1 });
           await collection.createIndex({ conversion_status: 1, created_at: -1 });
           await collection.createIndex({ source: 1, created_at: -1 });
-          // At most ONE live client per (broker, phone).
-          await collection.createIndex(
-            { broker_id: 1, phone: 1 },
-            { unique: true, partialFilterExpression: { is_deleted: false }, name: 'uniq_active_broker_phone' }
-          );
         }
         
         console.log(`✅ Indexes created for ${collName}`);

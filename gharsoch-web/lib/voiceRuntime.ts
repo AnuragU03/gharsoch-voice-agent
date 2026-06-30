@@ -228,6 +228,33 @@ async function updateCallRecord(roomName: string, patch: Record<string, any>) {
   )
 }
 
+/**
+ * Call finalization: the SIP dial is fire-and-forget, so a call the customer never
+ * answers (or where the worker died) is left stuck in a non-terminal state forever.
+ * This finalizes any call older than `olderThanMinutes` that's still non-terminal,
+ * marking it 'failed' (no_answer_or_timeout) so call logs/statuses stay accurate and
+ * nothing lingers. Cheap, idempotent; runs fire-and-forget on each dial.
+ */
+export async function reapStaleCalls(olderThanMinutes = 10): Promise<number> {
+  try {
+    const calls = await getCollection('calls')
+    const cutoff = new Date(Date.now() - olderThanMinutes * 60000)
+    const nonTerminal = ['queued', 'room_created', 'dialing', 'ringing', 'in-progress', 'active']
+    const res = await calls.updateMany(
+      {
+        created_at: { $lt: cutoff },
+        $or: [{ status: { $in: nonTerminal } }, { voice_status: { $in: nonTerminal } }],
+      },
+      { $set: { status: 'failed', voice_status: 'failed', call_status: 'failed', failure_reason: 'no_answer_or_timeout (auto-finalized)', updated_at: new Date() } }
+    )
+    if (res.modifiedCount) console.log(`[voiceRuntime] reaped ${res.modifiedCount} stale call(s)`)
+    return res.modifiedCount
+  } catch (err) {
+    console.error('[voiceRuntime] reapStaleCalls failed (non-fatal):', (err as Error).message)
+    return 0
+  }
+}
+
 export async function triggerOutboundCall(
   params: TriggerVoiceCallParams,
   opts?: { logHook?: VoiceLogHook; waitUntilAnswered?: boolean }
@@ -245,6 +272,10 @@ export async function triggerOutboundCall(
     })
     return { success: false, status: 'validation_error', error: 'customerPhone is required' }
   }
+
+  // Finalize any previously-stuck dials (fire-and-forget) so non-terminal calls
+  // self-resolve instead of lingering in 'dialing' forever.
+  void reapStaleCalls()
 
   // ── Central dial guard ────────────────────────────────────────────────────
   // Single chokepoint: NO caller (cron, campaign, manual, event) can dial a lead

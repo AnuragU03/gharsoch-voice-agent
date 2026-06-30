@@ -1,4 +1,4 @@
-name: Build and deploy Node.js app to Azure Web App
+name: Build and deploy Node.js app to Azure Web App - gharsoch-web-v3
 
 on:
   push:
@@ -6,9 +6,11 @@ on:
       - main
   workflow_dispatch:
 
-# New Azure account (sub a3e85bcf-5092-4b0c-8943-d03d0f3f6c9d). Old V2 names were
-# gharsoc-app-primary-v2 + secret AZURE_WEBAPP_PUBLISH_PROFILE_V2 — retired.
-# Before this runs: create the Web App below and add the V3 publish-profile secret.
+# New Azure account (sub a3e85bcf-5092-4b0c-8943-d03d0f3f6c9d). OIDC auth via
+# azure/login — basic auth / publish profiles are DISABLED on the App Service, so we
+# deploy through the federated service principal. That SP MUST hold a role (Contributor)
+# on the subscription or the gharsoch-rg resource group, otherwise login fails with
+# "No subscriptions found". No publish-profile secret is needed.
 env:
   AZURE_WEBAPP_NAME: gharsoch-web-v3
   NODE_VERSION: '22.x'
@@ -17,7 +19,6 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
       - uses: actions/checkout@v4
 
@@ -28,7 +29,7 @@ jobs:
           cache: 'npm'
           cache-dependency-path: ${{ env.PROJECT_PATH }}/package-lock.json
 
-      - name: npm install, build, and test
+      - name: npm install + build
         run: |
           cd ${{ env.PROJECT_PATH }}
           npm install --legacy-peer-deps
@@ -36,20 +37,17 @@ jobs:
         env:
           DATABASE_URL: mongodb://localhost:27017/unused-during-build
           AUTH_TRUST_HOST: 'true'
-          # Update to your custom domain once DNS is wired; until then use the app host.
           NEXTAUTH_URL: https://gharsoch-web-v3.azurewebsites.net
           AUTH_URL: https://gharsoch-web-v3.azurewebsites.net
 
       - name: Prepare standalone deployment artifact
         run: |
           cd ${{ env.PROJECT_PATH }}
-          # Next.js standalone build outputs a self-contained server in .next/standalone/
-          # We need: standalone/* + .next/static/ (assets) + public/ (static files)
+          # Next.js standalone build: self-contained server + static assets + public/
           mkdir -p deploy/.next
           cp -r .next/standalone/. deploy/
           cp -r .next/static deploy/.next/static
           cp -r public deploy/public 2>/dev/null || true
-          # Copy package.json so npm start runs node server.js if Azure chooses npm start.
           cp package.json deploy/package.json
 
       - name: Zip deployment artifact
@@ -66,8 +64,11 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     needs: build
+    permissions:
+      id-token: write   # required for OIDC federated login
+      contents: read
     environment:
-      name: 'Development'
+      name: 'Production'
       url: ${{ steps.deploy-to-webapp.outputs.webapp-url }}
 
     steps:
@@ -76,35 +77,17 @@ jobs:
         with:
           name: node-app
 
-      - name: Clean wwwroot before deploy
-        run: |
-          # Wipe stale files from previous deploys (for example old app/ and data/ folders).
-          # This workflow uses a publish profile, so clean through Kudu instead of Azure CLI login.
-          python3 - <<'PY' > kudu.env
-          import base64
-          import os
-          import xml.etree.ElementTree as ET
-
-          root = ET.fromstring(os.environ["PUBLISH_PROFILE"])
-          profile = next(
-              p for p in root.findall("publishProfile")
-              if p.attrib.get("publishMethod") == "MSDeploy"
-          )
-          token = f"{profile.attrib['userName']}:{profile.attrib['userPWD']}"
-          print("KUDU_AUTH=" + base64.b64encode(token.encode()).decode())
-          PY
-          set -a
-          . ./kudu.env
-          set +a
-          curl -fsS -X DELETE -H "Authorization: Basic $KUDU_AUTH" "https://${{ env.AZURE_WEBAPP_NAME }}.scm.azurewebsites.net/api/vfs/site/wwwroot/?recursive=true" || true
-          echo "wwwroot cleaned"
-        env:
-          PUBLISH_PROFILE: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE_V3 }}
+      - name: Login to Azure (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZUREAPPSERVICE_CLIENTID_FA720DBF91094FE89DD2FD2E510B5DB3 }}
+          tenant-id: ${{ secrets.AZUREAPPSERVICE_TENANTID_A9AE97C8921F4FC49FDE1D7CC1884EAE }}
+          subscription-id: ${{ secrets.AZUREAPPSERVICE_SUBSCRIPTIONID_DEC5156B8FF348DC9D8846CA83BAC8B5 }}
 
       - name: 'Deploy to Azure Web App'
         id: deploy-to-webapp
-        uses: azure/webapps-deploy@v2
+        uses: azure/webapps-deploy@v3
         with:
           app-name: ${{ env.AZURE_WEBAPP_NAME }}
-          publish-profile: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE_V3 }}
+          slot-name: 'Production'
           package: deploy.zip

@@ -93,22 +93,6 @@ export async function createClientAction(formData: FormData) {
       return { success: false, error: 'A client with this phone number already exists.' };
     }
 
-    // Resurrect a prior soft-deleted client for this phone instead of inserting a
-    // duplicate (keeps one live client per phone per broker).
-    const tombstone = await clientsCol.findOne({ phone, broker_id: brokerId, is_deleted: true });
-    if (tombstone) {
-      const now = new Date();
-      await clientsCol.updateOne(
-        { _id: tombstone._id },
-        { $set: { ...payload, broker_id: brokerId, is_deleted: false, conversion_status: 'pending', status: 'active', updated_at: now }, $unset: { deleted_at: '' } }
-      );
-      const { dispatchEvent } = await import('@/lib/orchestrator');
-      dispatchEvent({ type: 'client.created', clientId: String(tombstone._id) });
-      revalidatePath('/clients');
-      revalidatePath('/ai-operations');
-      return { success: true };
-    }
-
     const client = await clientService.createClient({
       ...payload,
       broker_id: brokerId,

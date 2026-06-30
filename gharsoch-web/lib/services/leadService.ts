@@ -341,28 +341,7 @@ export async function createLead(input: CreateLeadInput): Promise<CreateLeadResu
     updated_at: new Date(),
   };
 
-  // Resurrect a prior soft-deleted record for this phone+broker instead of
-  // inserting a duplicate. The dedup guard above only sees LIVE records, so without
-  // this each re-create left the old tombstone and leaked a new doc (root cause of
-  // the 11-dupes-per-phone churn). Keeps one document per phone per broker.
-  let result: { insertedId: any };
-  if (normalizedPhone) {
-    const tombstone = await leads.findOne({
-      phone: normalizedPhone, broker_id: normalizedInput.broker_id, is_deleted: true,
-    });
-    if (tombstone) {
-      const { created_at: _c, ...resurrectSet } = leadDoc;
-      await leads.updateOne(
-        { _id: tombstone._id },
-        { $set: { ...resurrectSet, updated_at: new Date() }, $unset: { deleted_at: '' } }
-      );
-      result = { insertedId: tombstone._id };
-    } else {
-      result = await leads.insertOne(leadDoc as any);
-    }
-  } else {
-    result = await leads.insertOne(leadDoc as any);
-  }
+  const result = await leads.insertOne(leadDoc as any);
 
   // G7: visit-history leads belong to the re-engager (rules R3). Routed through
   // the orchestrator's lead.created event. Gated by auto_fire_warm_calls so the

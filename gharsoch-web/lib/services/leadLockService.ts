@@ -1,6 +1,5 @@
 import { getCollection } from '@/lib/mongodb'
 import { ObjectId } from 'mongodb'
-import type { LeadLock } from '@/models/LeadLock'
 
 export const CRON_PRIORITY: Record<string, number> = {
   manual_broker: 100,
@@ -22,40 +21,32 @@ export async function tryAcquireLeadLock(
 ): Promise<boolean> {
   const locks = await getCollection('lead_locks')
   const now = new Date()
+  const fiveMinAgo = new Date(now.getTime() - 5 * 60000)
   const expiresAt = new Date(now.getTime() + ttlMinutes * 60000)
-
   const priority = CRON_PRIORITY[acquirer] || CRON_PRIORITY['default']
+  const leadObjId = new ObjectId(leadId)
+  const setDoc = { acquired_by: acquirer, reason, acquired_at: now, expires_at: expiresAt, priority }
+
+  // ATOMIC acquire (no check-then-write race). Relies on a UNIQUE index on lead_id
+  // so at most one lock doc exists per lead.
+  //
+  // A lock is "claimable" when it is expired, OR lower-priority than us and either we
+  // are a manual broker (override now) or it is ≥5min old. We take it over in ONE
+  // conditional updateOne. If nothing claimable matched, we try to INSERT — which the
+  // unique index lets through ONLY when no lock exists, and rejects (E11000) when a
+  // live, non-preemptible lock is held → that caller loses the race cleanly.
+  const preemptible: Record<string, any> = { lead_id: leadObjId, priority: { $lt: priority } }
+  if (acquirer !== 'manual_broker') preemptible.acquired_at = { $lte: fiveMinAgo }
+  const claimable = { lead_id: leadObjId, $or: [{ expires_at: { $lte: now } }, preemptible] }
 
   try {
-    const existingLock = await locks.findOne({ lead_id: new ObjectId(leadId) }) as LeadLock | null
+    const taken = await locks.updateOne(claimable, { $set: setDoc })
+    if (taken.matchedCount > 0) return true // took over an expired/preemptible lock
 
-    if (existingLock && existingLock.expires_at > now) {
-      const existingPriority = CRON_PRIORITY[existingLock.acquired_by] || CRON_PRIORITY['default']
-      const lockAgeMinutes = (now.getTime() - existingLock.acquired_at.getTime()) / 60000
-
-      // Cannot supersede if priority is lower/equal, OR if the existing lock is less than 5 mins old
-      // (unless the new acquirer is a human manual broker, who can override immediately)
-      if (priority <= existingPriority || (acquirer !== 'manual_broker' && lockAgeMinutes < 5)) {
-        return false
-      }
-    }
-
-    // Upsert the lock
-    await locks.updateOne(
-      { lead_id: new ObjectId(leadId) },
-      {
-        $set: {
-          acquired_by: acquirer,
-          reason,
-          acquired_at: now,
-          expires_at: expiresAt,
-        }
-      },
-      { upsert: true }
-    )
-
-    return true
-  } catch (error) {
+    await locks.insertOne({ lead_id: leadObjId, ...setDoc, created_at: now })
+    return true // no lock existed → we claimed it
+  } catch (error: any) {
+    if (error?.code === 11000) return false // a live, non-preemptible lock is held
     console.error(`[LeadLockService] Failed to acquire lock for ${leadId}:`, error)
     return false
   }

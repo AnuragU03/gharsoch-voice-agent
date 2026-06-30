@@ -170,17 +170,18 @@ export async function getDashboardData(): Promise<DashboardData> {
     activeCampaignDocs,
   ] = await Promise.all([
     calls.countDocuments(dateRangeFilter('created_at', today)),
-    appointments.countDocuments(dateRangeFilter('scheduled_at', today)),
-    leads.countDocuments(dateRangeFilter('created_at', today)),
+    appointments.countDocuments({ ...dateRangeFilter('scheduled_at', today), is_deleted: { $ne: true } }),
+    leads.countDocuments({ ...dateRangeFilter('created_at', today), is_deleted: { $ne: true } }),
     runs.countDocuments(dateRangeFilter('created_at', today)),
     calls.countDocuments(dateRangeFilter('created_at', yesterday)),
-    appointments.countDocuments(dateRangeFilter('scheduled_at', yesterday)),
-    leads.countDocuments(dateRangeFilter('created_at', yesterday)),
+    appointments.countDocuments({ ...dateRangeFilter('scheduled_at', yesterday), is_deleted: { $ne: true } }),
+    leads.countDocuments({ ...dateRangeFilter('created_at', yesterday), is_deleted: { $ne: true } }),
     runs.countDocuments(dateRangeFilter('created_at', yesterday)),
     leads
       .aggregate([
         {
           $match: {
+            is_deleted: { $ne: true },
             $or: [
               { status: 'hot' },
               { interest_level: 'hot' },
@@ -203,6 +204,7 @@ export async function getDashboardData(): Promise<DashboardData> {
     runs.find({}).sort({ started_at: -1, created_at: -1, updated_at: -1 }).limit(6).toArray(),
     appointments
       .find({
+        is_deleted: { $ne: true },
         $or: [
           { scheduled_at: { $gte: now, $lt: next24h } },
           { scheduled_at: { $gte: now.toISOString(), $lt: next24h.toISOString() } },

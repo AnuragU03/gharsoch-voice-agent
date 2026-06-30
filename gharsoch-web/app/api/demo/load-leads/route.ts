@@ -121,9 +121,19 @@ export async function POST() {
       }),
     ]
 
-    // Clear existing demo leads and reseed the full lifecycle set
-    const deleted = await leads.deleteMany({ is_demo: true })
-    await leads.insertMany(SAMPLE_LEADS as any)
+    // Upsert demo leads BY PHONE so re-loading keeps stable _id's and never
+    // orphans dependents (old code did deleteMany + insertMany → new ids each run).
+    const ops = (SAMPLE_LEADS as any[]).map((l) => {
+      const { created_at, ...set } = l
+      return {
+        updateOne: {
+          filter: { phone: l.phone },
+          update: { $set: { ...set, is_deleted: false }, $setOnInsert: { created_at: created_at || new Date() } },
+          upsert: true,
+        },
+      }
+    })
+    const bulk = await leads.bulkWrite(ops)
 
     // Return ONLY cold leads (eligible for calling)
     const coldLeads = await leads.find({
@@ -132,7 +142,8 @@ export async function POST() {
 
     return NextResponse.json({
       ok: true,
-      deleted: deleted.deletedCount,
+      upserted: bulk.upsertedCount,
+      modified: bulk.modifiedCount,
       totalSeeded: SAMPLE_LEADS.length,
       coldLeads: coldLeads.length,
       leads: coldLeads.map((l: any) => ({ _id: String(l._id), name: l.name, phone: l.phone, builder: l.builder_interest })),

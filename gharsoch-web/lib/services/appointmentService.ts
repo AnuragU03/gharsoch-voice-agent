@@ -136,7 +136,7 @@ export const appointmentService = {
 
   async get(id: string): Promise<AppointmentDetail | null> {
     const collection = await getCollection()
-    const appointment = await collection.findOne({ _id: new ObjectId(id) })
+    const appointment = await collection.findOne({ _id: new ObjectId(id), is_deleted: { $ne: true } })
 
     if (!appointment) {
       return null
@@ -211,7 +211,7 @@ export const appointmentService = {
 
   async update(id: string, patch: Partial<Appointment>) {
     const collection = await getCollection()
-    const existing = await collection.findOne({ _id: new ObjectId(id) })
+    const existing = await collection.findOne({ _id: new ObjectId(id), is_deleted: { $ne: true } })
     if (!existing) {
       throw new Error('Appointment not found.')
     }

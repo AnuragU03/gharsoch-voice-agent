@@ -1,8 +1,8 @@
 import { AccessToken, RoomServiceClient, SipClient } from 'livekit-server-sdk'
 import type { Room, SIPParticipantInfo } from 'livekit-server-sdk'
+import { ObjectId } from 'mongodb'
 import { getCollection } from '@/lib/mongodb'
 import { startCallRecording } from '@/lib/voiceRecording'
-import { checkDnd, logDndScrubEvent } from '@/lib/services/dndScrubService'
 
 type VoiceOperation = 'triggerOutboundCall' | 'getCallDetails' | 'endCall' | 'listActiveCalls'
 
@@ -54,7 +54,6 @@ const DEFAULT_LANGUAGE = process.env.VOICE_DEFAULT_LANGUAGE || 'hi-IN'
  *    browser join link (meet.livekit.io) so a human can play the customer.
  *    Lets cron/agent/booking/calendar flows run end-to-end without a carrier.
  */
-const VOICE_TRANSPORT = (process.env.VOICE_TRANSPORT || 'sip').toLowerCase()
 
 function stripHonorifics(name: string): string {
   return name
@@ -247,31 +246,77 @@ export async function triggerOutboundCall(
     return { success: false, status: 'validation_error', error: 'customerPhone is required' }
   }
 
-  // ── DND Scrub Gate: check NCPR/DND registry before dialing ──────────────
-  const dndResult = await checkDnd(params.customerPhone)
-  void logDndScrubEvent({
-    phone: params.customerPhone,
-    result: dndResult,
-    callType: params.callType || 'outbound',
-    leadId: params.leadId,
-    campaignId: params.campaignId,
-  })
-
-  if (dndResult.isDnd) {
-    const dndError = `DND blocked: number is registered on NCPR (source: ${dndResult.source})`
-    const callDocId = await insertCallRecord(params, roomName, 'blocked_dnd', 'blocked_dnd', dndError)
-    opts?.logHook?.({
-      stage: 'validation_error',
-      operation: 'triggerOutboundCall',
-      endpoint,
-      timestamp: new Date().toISOString(),
-      error: { message: dndError, name: 'DndBlocked' },
-      request: { roomName, customerPhoneMasked: maskPhone(params.customerPhone) },
-    })
-    return { success: false, callId: roomName, voiceCallId: roomName, roomName, callDocId, status: 'blocked_dnd', error: dndError }
+  // ── Central dial guard ────────────────────────────────────────────────────
+  // Single chokepoint: NO caller (cron, campaign, manual, event) can dial a lead
+  // that must not be called. Refuses deleted / DND / DNC always; refuses terminal
+  // statuses only for AUTOMATED call types (a manual "call now" can still override).
+  // Fail-OPEN on a guard error so a DB hiccup never breaks the dial path.
+  if (params.leadId && ObjectId.isValid(params.leadId)) {
+    try {
+      const leadsCol = await getCollection('leads')
+      const lead = await leadsCol.findOne(
+        { _id: new ObjectId(params.leadId) },
+        { projection: { is_deleted: 1, dnd_status: 1, dnc_flag: 1, status: 1 } }
+      )
+      let blockReason: string | null = null
+      if (lead) {
+        const callType = (params.callType || '').toLowerCase()
+        const isManual = callType.includes('manual')
+        const terminal = ['closed', 'lost', 'not_interested', 'wrong_number']
+        if (lead.is_deleted === true) blockReason = 'lead_deleted'
+        else if (lead.dnd_status === true) blockReason = 'lead_dnd'
+        else if ((lead as any).dnc_flag === true) blockReason = 'lead_dnc'
+        else if (!isManual && terminal.includes(String(lead.status || '').toLowerCase())) blockReason = `lead_${lead.status}`
+      }
+      if (blockReason) {
+        const callDocId = await insertCallRecord(params, roomName, 'blocked', 'blocked', `dial blocked: ${blockReason}`)
+        opts?.logHook?.({
+          stage: 'validation_error',
+          operation: 'triggerOutboundCall',
+          endpoint,
+          timestamp: new Date().toISOString(),
+          error: { message: `dial blocked: ${blockReason}`, name: 'DialBlocked' },
+          request: { roomName, customerPhoneMasked: maskPhone(params.customerPhone), leadId: params.leadId },
+        })
+        return { success: false, callId: roomName, voiceCallId: roomName, roomName, callDocId, status: 'blocked', error: `Dial blocked: ${blockReason}` }
+      }
+    } catch (err) {
+      console.error('[voiceRuntime] dial guard check failed (proceeding):', (err as Error).message)
+    }
   }
-  // ── End DND Scrub Gate ──────────────────────────────────────────────────
 
+  // ── Trunk concurrency cap ──────────────────────────────────────────────────
+  // The Plivo SIP trunk has a finite number of channels. Multiple agents dialing at
+  // once can overrun it. Cap total in-flight outbound dials. Opt-in: set
+  // MAX_CONCURRENT_OUTBOUND > 0 to enable (default 0 = disabled, no behavior change).
+  const trunkCap = parseInt(process.env.MAX_CONCURRENT_OUTBOUND || '0', 10)
+  if (trunkCap > 0) {
+    try {
+      const calls = await getCollection('calls')
+      const since = new Date(Date.now() - 15 * 60000) // ignore stuck-forever rows
+      const inFlightStatuses = ['dialing', 'ringing', 'active', 'in-progress', 'queued']
+      const active = await calls.countDocuments({
+        direction: 'outbound',
+        created_at: { $gte: since },
+        $or: [{ voice_status: { $in: inFlightStatuses } }, { status: { $in: inFlightStatuses } }],
+      })
+      if (active >= trunkCap) {
+        opts?.logHook?.({
+          stage: 'validation_error',
+          operation: 'triggerOutboundCall',
+          endpoint,
+          timestamp: new Date().toISOString(),
+          error: { message: `trunk at capacity (${active}/${trunkCap})`, name: 'TrunkBusy' },
+          request: { roomName, customerPhoneMasked: maskPhone(params.customerPhone) },
+        })
+        return { success: false, status: 'trunk_busy', error: `Outbound trunk at capacity (${active}/${trunkCap}) — will retry next cycle` }
+      }
+    } catch (err) {
+      console.error('[voiceRuntime] trunk-cap check failed (proceeding):', (err as Error).message)
+    }
+  }
+
+  // ── Proceed to config check and dial ──────────────────────────────────
   const configError = getConfigError()
   if (configError) {
     const callDocId = await insertCallRecord(params, roomName, 'failed', 'failed', configError)
@@ -284,63 +329,6 @@ export async function triggerOutboundCall(
       request: { roomName, customerPhoneMasked: maskPhone(params.customerPhone) },
     })
     return { success: false, callId: roomName, voiceCallId: roomName, roomName, callDocId, status: 'failed', error: configError }
-  }
-
-  // ── WebRTC test transport: no PSTN dial, browser joins as the customer ────
-  if (VOICE_TRANSPORT === 'webrtc') {
-    const callDocId = await insertCallRecord(params, roomName, 'queued', 'webrtc_ready')
-    const metadata: Record<string, any> = { ...buildRoomMetadata(params, roomName, callDocId), transport: 'webrtc' }
-    const cleanName = params.customerName ? stripHonorifics(params.customerName) : 'Customer'
-
-    try {
-      await getRoomClient().createRoom({
-        name: roomName,
-        metadata: JSON.stringify(metadata),
-        emptyTimeout: 300,
-        maxParticipants: 3,
-      })
-
-      const token = new AccessToken(LIVEKIT_API_KEY, LIVEKIT_API_SECRET, {
-        identity: `customer-${sanitizePhoneForRoom(params.customerPhone)}`,
-        name: cleanName,
-        ttl: '1h',
-      })
-      token.addGrant({ room: roomName, roomJoin: true, canPublish: true, canSubscribe: true })
-      const jwt = await token.toJwt()
-      const joinUrl = `https://meet.livekit.io/custom?liveKitUrl=${encodeURIComponent(LIVEKIT_URL)}&token=${encodeURIComponent(jwt)}`
-
-      await updateCallRecord(roomName, {
-        call_status: 'webrtc_ready',
-        status: 'webrtc_ready',
-        voice_status: 'webrtc_ready',
-        join_url: joinUrl,
-        // Pre-call brief: exactly what the agent received — surfaced in Call Review
-        call_brief: metadata,
-      })
-
-      // Recording is best-effort: no-op until Azure storage is configured.
-      void startCallRecording(roomName, callDocId)
-
-      opts?.logHook?.({
-        stage: 'response',
-        operation: 'triggerOutboundCall',
-        endpoint: 'livekit:webrtc:createRoom',
-        timestamp: new Date().toISOString(),
-        response: { ok: true, roomName, callDocId, transport: 'webrtc' },
-      })
-
-      return { success: true, callId: roomName, voiceCallId: roomName, roomName, callDocId, status: 'webrtc_ready', joinUrl }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'WebRTC room creation failed'
-      await updateCallRecord(roomName, {
-        call_status: 'failed',
-        status: 'failed',
-        voice_status: 'failed',
-        voice_error: message,
-        failure_reason: message,
-      })
-      return { success: false, callId: roomName, voiceCallId: roomName, roomName, callDocId, status: 'failed', error: message }
-    }
   }
 
   if (!SIP_OUTBOUND_TRUNK_ID && !SIP_OUTBOUND_TRUNK_NAME) {

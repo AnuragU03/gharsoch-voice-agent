@@ -121,10 +121,11 @@ async function resolveTargetLeads(
     return []
   }
 
-  // Stored IDs only
+  // Stored IDs only — never dial soft-deleted leads.
   if (!hasFilter && hasStoredIds) {
     const idFilter = {
       _id: { $in: campaign.target_lead_ids.map((id) => new ObjectId(id)) },
+      is_deleted: { $ne: true },
     }
     return ctx.db.findMany('leads', idFilter)
   }
@@ -132,12 +133,14 @@ async function resolveTargetLeads(
   // Live filter only
   if (hasFilter && !hasStoredIds) {
     const filter = parseTargetFilter(campaign.target_filter!)
+    filter.is_deleted = { $ne: true }
     return ctx.db.findMany('leads', filter)
   }
 
   // Intersection: live filter results restricted to stored IDs
   const filter = parseTargetFilter(campaign.target_filter!)
   filter._id = { $in: campaign.target_lead_ids.map((id) => new ObjectId(id)) }
+  filter.is_deleted = { $ne: true }
   return ctx.db.findMany('leads', filter)
 }
 

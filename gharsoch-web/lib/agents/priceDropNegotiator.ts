@@ -56,6 +56,7 @@ export async function runPriceDropNegotiator(input: PriceDropInput) {
       }
 
       const targetLeads = await ctx.db.findMany<any>('leads', {
+        is_deleted: { $ne: true },
         dnd_status: { $ne: true },
         $or: [
           { objections: { $regex: /price|expensive|budget|cost|afford/i } },

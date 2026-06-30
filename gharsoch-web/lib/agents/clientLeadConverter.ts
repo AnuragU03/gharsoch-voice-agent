@@ -131,6 +131,30 @@ export async function convertClientToLead(clientId: string): Promise<ConvertClie
   )
   console.log(`[convertClientToLead] client ${client._id} → lead ${leadId} (warm=${isWarm}, score=${parsed.score})`)
 
+  // ── WhatsApp notification: send confirmation to the converted customer ──
+  // Routes through whatsappService (respects WHATSAPP_MODE, incl. plivo). Non-fatal.
+  if (client.phone) {
+    try {
+      const { whatsappService, resolveWhatsappLanguage } = await import('@/lib/services/whatsappService')
+      const lang = resolveWhatsappLanguage(client.preferred_language)
+      const brokerName = process.env.VOICE_BROKER_NAME || 'Your Advisor'
+      const brokerPhone = process.env.VOICE_BROKER_PHONE || ''
+      const messageText = `Hi ${client.name},\n\nThank you for your interest! We've matched you with our property advisor ${brokerName} who will help you find the right property.\n\nYou'll receive a call shortly to discuss your requirements.\n\nIf you have questions, reply here or call us at ${brokerPhone}.\n\nThanks,\nGharSoch Team`
+      await whatsappService.sendWhatsapp({
+        lead_id: leadId.toString(),
+        broker_id: String(client.broker_id || ''),
+        message_type: 'post_call_followup',
+        message_text: messageText,
+        language: lang,
+        to_phone: client.phone,
+        idempotency_key: `conversion_confirmed:${clientId}:${leadId}`,
+      })
+      console.log(`[convertClientToLead] WhatsApp conversion confirmation sent to ${client.name}`)
+    } catch (err) {
+      console.error('[convertClientToLead] WhatsApp send failed (non-fatal):', (err as Error).message)
+    }
+  }
+
   // Routing — unchanged from the agent version.
   if (client.last_visit_type) {
     // Re-engager auto-fires via the leadService.create() hook; matchmaker skips (reengage gate).

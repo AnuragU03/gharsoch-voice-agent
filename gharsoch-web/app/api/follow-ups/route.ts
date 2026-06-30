@@ -18,6 +18,7 @@ export async function GET() {
     const followUps = await leads.find({
       next_follow_up_date: { $lte: tomorrow },
       dnd_status: { $ne: true },
+      is_deleted: { $ne: true },
       status: { $nin: ['closed', 'lost'] },
     }).toArray()
 

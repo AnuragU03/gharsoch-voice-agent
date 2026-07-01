@@ -77,6 +77,36 @@ export async function reconcilePostCall(callId: string): Promise<ReconcileResult
   if (!lead) return { ok: true, reason: 'no_lead_attached' }
 
   const outcome = String(call.call_outcome || '')
+
+  // ── No-answer handling + source-aware retry ────────────────────────────────
+  // If the call ended with NO tool-set outcome and effectively no conversation, the
+  // customer didn't pick up (or hung up immediately). Mark it 'no_answer' instead of
+  // leaving it looking like a completed-but-empty call, and:
+  //   - AUTOMATED (campaign / cron) → re-queue for a later attempt (next_follow_up_date;
+  //     the follow-up cron re-dials due leads). Retry after NO_ANSWER_RETRY_MINUTES.
+  //   - MANUAL (broker "Call now") → NO auto-retry; the broker re-dials when they want.
+  const transcriptLen = call.transcript ? String(call.transcript).trim().length : 0
+  if (!outcome && transcriptLen < 40) {
+    const callType = String(call.call_type || '').toLowerCase()
+    const AUTOMATED = ['campaign', 'reengage', 're_engage', 'matchmaker', 'follow_up', 'followup', 'reminder']
+    const isAutomated = AUTOMATED.some((t) => callType.includes(t))
+    const retryMin = parseInt(process.env.NO_ANSWER_RETRY_MINUTES || '30', 10)
+
+    await calls.updateOne({ _id: call._id }, {
+      $set: { call_outcome: 'no_answer', status: 'no_answer', call_status: 'no_answer', updated_at: new Date() },
+    })
+
+    if (isAutomated && retryMin > 0) {
+      await leads.updateOne({ _id: lead._id }, {
+        $set: { status: 'follow_up', next_follow_up_date: new Date(Date.now() + retryMin * 60000), updated_at: new Date() },
+      })
+      console.log(`[post-call] no-answer (${callType}) → retry lead ${leadId} in ${retryMin}min`)
+      return { ok: true, leadId, outcome: 'no_answer', applied: ['no_answer', 'retry_scheduled'] }
+    }
+    console.log(`[post-call] no-answer (${callType || 'manual'}) → no auto-retry`)
+    return { ok: true, leadId, outcome: 'no_answer', applied: ['no_answer'] }
+  }
+
   const { patch, note } = applyCallOutcome(outcome, call, lead)
 
   // Enrich the lead profile from the transcript — auto-fill budget / property type /

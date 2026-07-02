@@ -118,6 +118,14 @@ function buildRoomMetadata(params: TriggerVoiceCallParams, roomName: string, cal
     lead_id: params.leadId || params.metadata?.lead_id || '',
     campaign_id: params.campaignId || params.metadata?.campaign_id || '',
     gharsoch_api_base: process.env.GHARSOCH_API_BASE || process.env.NEXT_PUBLIC_APP_URL || '',
+    // Broker identity pinned at dial time. The worker prefers room metadata over its
+    // own env (voice-agent/index.ts), so this makes the intro/office deterministic
+    // even if a stale-env worker (e.g. a teammate's local dev worker registered on
+    // the same LiveKit project) picks up the job. Per-call params.metadata still wins.
+    broker_name: process.env.VOICE_BROKER_NAME || '',
+    agency_name: process.env.WHATSAPP_BRAND_NAME || '',
+    office_address: process.env.VOICE_OFFICE_ADDRESS || '',
+    broker_phone: process.env.VOICE_BROKER_PHONE || '',
     ...buildDateTimeVariables(),
     ...(params.metadata || {}),
   }
@@ -562,8 +570,8 @@ export async function triggerReengageCall(params: {
       property_type: params.propertyType || '',
       location_pref: params.locationPref || '',
       budget_range: params.budgetRange || '',
-      broker_name: params.brokerName || 'Aapka broker',
-      broker_phone: params.brokerPhone || '',
+      broker_name: params.brokerName || process.env.VOICE_BROKER_NAME || 'Aapka broker',
+      broker_phone: params.brokerPhone || process.env.VOICE_BROKER_PHONE || '',
       min_carpet_sqft: params.minCarpetSqft ? String(params.minCarpetSqft) : '',
       facing_pref: params.facingPref || '',
       area_reason: params.areaReason || '',

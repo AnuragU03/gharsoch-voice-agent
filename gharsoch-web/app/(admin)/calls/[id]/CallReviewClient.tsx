@@ -6,7 +6,7 @@ import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { ArrowLeft, Phone, Clock, BrainCircuit, FileText, AlertTriangle, CheckCircle2 } from 'lucide-react'
+import { ArrowLeft, Phone, Clock, BrainCircuit, FileText, AlertTriangle, CheckCircle2, Download } from 'lucide-react'
 import type { CallDetail } from '@/lib/services/callService'
 import { ToolActivityPanel } from '@/components/calls/ToolActivityPanel'
 import { ActionItemsList } from '@/components/calls/ActionItemsList'
@@ -31,9 +31,31 @@ export function CallReviewClient({ initialCall }: { initialCall: CallDetail }) {
     return []
   })()
 
+  // Live transcript: the worker appends each line to the call doc as it's spoken
+  // (voice-agent/callLog.ts appendTranscript), so while the call is still active we
+  // poll the call every 4s and the transcript grows in near-real-time.
+  const isLive = !(call as any).ended_at &&
+    ['in-progress', 'ringing', 'dialing', 'initiated', 'active'].includes(
+      String((call as any).call_status || (call as any).status || '').toLowerCase()
+    )
+
+  useEffect(() => {
+    if (!isLive) return
+    const interval = setInterval(async () => {
+      try {
+        const res = await fetch(`/api/calls/${call._id}`)
+        const data = await res.json()
+        if (data.data) setCall(data.data)
+      } catch (e) {
+        console.error('Live transcript poll failed', e)
+      }
+    }, 4000)
+    return () => clearInterval(interval)
+  }, [isLive, call._id])
+
   useEffect(() => {
     if (call.analyzed_at) return
-    
+
     const interval = setInterval(async () => {
       try {
         const res = await fetch(`/api/calls/lead/${call.lead_id}`)
@@ -118,6 +140,11 @@ export function CallReviewClient({ initialCall }: { initialCall: CallDetail }) {
             <CardHeader className="bg-muted/30 border-b py-4">
               <CardTitle className="text-sm flex items-center gap-2 text-muted-foreground">
                 <FileText className="w-4 h-4" /> Recording & Transcript
+                {isLive && (
+                  <span className="ml-2 inline-flex items-center gap-1.5 text-[11px] font-semibold text-red-600">
+                    <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" /> LIVE
+                  </span>
+                )}
               </CardTitle>
             </CardHeader>
             <CardContent className="p-0 flex flex-col">
@@ -139,8 +166,15 @@ export function CallReviewClient({ initialCall }: { initialCall: CallDetail }) {
                 </details>
               )}
               {(call as any).recording_url && (
-                <div className="p-4 border-b bg-muted/10">
-                  <audio controls src={(call as any).recording_url} className="w-full h-10" />
+                <div className="p-4 border-b bg-muted/10 flex items-center gap-3">
+                  <audio controls src={(call as any).recording_url} className="flex-1 h-10" />
+                  <a
+                    href={`${(call as any).recording_url}${String((call as any).recording_url).includes('?') ? '&' : '?'}download=1`}
+                    className="shrink-0 inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-primary border rounded-md px-3 py-2 bg-background transition-colors"
+                    title="Download call audio"
+                  >
+                    <Download className="w-3.5 h-3.5" /> Download
+                  </a>
                 </div>
               )}
               

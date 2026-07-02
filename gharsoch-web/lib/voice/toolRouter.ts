@@ -600,6 +600,43 @@ async function findActiveAppointment(db: any, payload: VoiceToolPayload, lead_id
 }
 
 /** Restored Vapi-era tool: live property search against real inventory. */
+// Locality aliases: the LLM passes the area exactly as the customer said it — often
+// Devanagari ("भांडुप") or STT-mangled transliteration ("Panjur Marg" / "Sanjur Marg"
+// for Kanjurmarg). A raw regex against the English `location` field then matches
+// nothing, the location filter was silently dropped, and Andheri listings were
+// narrated to the customer as "Bhandup options" (Customer UAT call, 2 Jul).
+// Map heard-forms → the canonical locality token used in the properties collection.
+const LOCALITY_ALIASES: Array<[RegExp, string]> = [
+  [/कांजुर|संजूर|खंजूर|पंजुर|kanjur|khanjur|sanjur|panjur|kanjoor/i, 'Kanjurmarg'],
+  [/भांडुप|भंडुप|bhandup|bhandoop/i, 'Bhandup'],
+  [/विक्रोली|विखरोली|vikhroli|vikroli|vikhorli/i, 'Vikhroli'],
+  [/अंधेरी|andheri/i, 'Andheri'],
+  [/गोरेगांव|गोरेगाव|goregaon|goregaun/i, 'Goregaon'],
+  [/मलाड|malad/i, 'Malad'],
+  [/बोरीवली|बोरिवली|borivali|borivli|borivalli/i, 'Borivali'],
+  [/पवई|powai/i, 'Powai'],
+  [/चेंबूर|chembur/i, 'Chembur'],
+  [/घाटकोपर|ghatkopar/i, 'Ghatkopar'],
+  [/बांद्रा|बंद्रा|bandra/i, 'Bandra'],
+  [/कांदिवली|kandivali|kandivli/i, 'Kandivali'],
+  [/वर्ली|worli/i, 'Worli'],
+  [/मुलुंड|mulund/i, 'Mulund'],
+  [/ठाणे|thane/i, 'Thane'],
+  [/ऐरोली|airoli/i, 'Airoli'],
+  [/उल्वे|ulwe/i, 'Ulwe'],
+]
+
+function canonicalLocality(raw: string): string {
+  for (const [re, canon] of LOCALITY_ALIASES) {
+    if (re.test(raw)) return canon
+  }
+  return raw
+}
+
+function escapeRegex(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
 async function searchProperties(payload: VoiceToolPayload) {
   const db = await getDb()
   const { lead } = await resolveVoiceCallContextCached(payload.voiceCallId, payload.metadata)
@@ -609,20 +646,25 @@ async function searchProperties(payload: VoiceToolPayload) {
   const maxPriceLakhs = Number(payload.args.max_budget_lakhs || payload.args.budget_lakhs || 0)
 
   const filter: Record<string, any> = { is_deleted: { $ne: true }, status: 'available' }
+  let loc = ''
   if (location) {
-    const loc = String(location).split(',')[0].trim()
+    loc = canonicalLocality(String(location).split(',')[0].trim())
     filter.$or = [
-      { location: { $regex: loc, $options: 'i' } },
-      { city: { $regex: loc, $options: 'i' } },
+      { location: { $regex: escapeRegex(loc), $options: 'i' } },
+      { city: { $regex: escapeRegex(loc), $options: 'i' } },
     ]
   }
   if (propertyType) filter.type = { $regex: String(propertyType).replace(/\s+/g, '\\s*'), $options: 'i' }
   if (maxPriceLakhs > 0) filter.price = { $lte: maxPriceLakhs * 100_000 }
 
   let results = await db.collection('properties').find(filter).limit(3).toArray()
+  let locationRelaxed = false
   if (!results.length && filter.$or) {
-    // Relax location if nothing matched — better to offer something nearby than nothing.
+    // Relax location if nothing matched — better to offer something nearby than
+    // nothing. But NEVER let the agent present these as the requested area: the
+    // relaxed-result message below explicitly flags that the requested area is empty.
     delete filter.$or
+    locationRelaxed = true
     results = await db.collection('properties').find(filter).limit(3).toArray()
   }
   if (!results.length) {
@@ -633,7 +675,15 @@ async function searchProperties(payload: VoiceToolPayload) {
     const priceLakhs = p.price ? `${Math.round(p.price / 100_000)} lakhs` : 'price on request'
     return `${p.title} by ${p.builder || p.builder_name || 'reputed builder'} — ${p.type || ''} in ${p.location || p.city || ''}, around ${priceLakhs}`
   })
-  return { found: results.length, properties: lines, message: `Found ${results.length} matching option(s): ${lines.join(' | ')}` }
+  if (locationRelaxed) {
+    return {
+      found: results.length,
+      requested_location_available: false,
+      properties: lines,
+      message: `IMPORTANT: we have NO properties in ${loc} right now. Tell the customer honestly that nothing is available in ${loc} at the moment, THEN offer these alternatives naming each property's REAL area — never present them as ${loc}: ${lines.join(' | ')}`,
+    }
+  }
+  return { found: results.length, requested_location_available: true, properties: lines, message: `Found ${results.length} matching option(s): ${lines.join(' | ')}` }
 }
 
 /** Restored: reschedule the lead's upcoming appointment (policy-checked, calendar + WhatsApp synced). */

@@ -13,9 +13,10 @@ import { parseAzureConnectionString } from '@/lib/voiceRecording'
 
 export const dynamic = 'force-dynamic'
 
-export async function GET(_req: NextRequest, { params }: { params: { id: string } }) {
+export async function GET(req: NextRequest, { params }: { params: { id: string } }) {
   try {
     await requireSession()
+    const asDownload = req.nextUrl.searchParams.get('download') === '1'
 
     const { id } = params
     if (!ObjectId.isValid(id)) {
@@ -56,6 +57,10 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
 
     const containerName = String(call.recording_container || process.env.AZURE_RECORDINGS_CONTAINER || 'call-recordings')
     const credential = new StorageSharedKeyCredential(azure.accountName, azure.accountKey)
+    // ?download=1 → SAS content-disposition override so the browser saves the file
+    // (named after lead + date) instead of streaming it into the audio player.
+    const dateTag = call.created_at ? new Date(call.created_at).toISOString().slice(0, 10) : 'call'
+    const safeLead = String(call.lead_name || 'call').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 40)
     const sas = generateBlobSASQueryParameters(
       {
         containerName,
@@ -63,6 +68,9 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
         permissions: BlobSASPermissions.parse('r'),
         startsOn: new Date(Date.now() - 5 * 60 * 1000),
         expiresOn: new Date(Date.now() + 15 * 60 * 1000),
+        ...(asDownload
+          ? { contentDisposition: `attachment; filename="${safeLead}_${dateTag}.ogg"` }
+          : {}),
       },
       credential
     ).toString()

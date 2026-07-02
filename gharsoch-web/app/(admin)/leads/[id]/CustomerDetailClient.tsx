@@ -13,7 +13,6 @@ import { ActionItemsTab } from '@/components/leads/ActionItemsTab'
 import { PaymentsTab } from '@/components/leads/PaymentsTab'
 import { CallHistoryTab } from '@/components/leads/CallHistoryTab'
 import { deriveNextStep, lifecycleLabel, deriveLastContact } from '@/lib/ui/leadDerivations'
-import { LiveCallModal } from '@/components/leads/LiveCallModal'
 import { Info } from 'lucide-react'
 import type { SerializedCall } from '@/lib/services/callService'
 import { ProfileTab } from '@/components/leads/ProfileTab'
@@ -35,17 +34,15 @@ export function CustomerDetailClient({
   
   const [lead, setLead] = useState(initialLead)
   const [actions, setActions] = useState(initialActionItems)
-  const [isLiveCallOpen, setIsLiveCallOpen] = useState(false)
   const [activeCallId, setActiveCallId] = useState<string | undefined>()
   const [showOverrideDialog, setShowOverrideDialog] = useState(false)
   const [isCallActive, setIsCallActive] = useState(false)
-  const [isAutoOpened, setIsAutoOpened] = useState(true)
 
   useEffect(() => {
-    // Statuses that mean "a call is live or waiting to be answered right now".
-    // webrtc_ready matters: in test transport the agent waits for a human to join,
-    // so the modal must open BEFORE the call reaches in_progress.
-    const ACTIVE_STATUSES = ['in_progress', 'in-progress', 'ringing', 'webrtc_ready', 'room_created', 'queued']
+    // Track whether a call is live for THIS lead, only to disable the Start Call
+    // button (prevents double-dialing). The old in-app "Live Call" modal was
+    // removed — live calls are watched from Call Logs instead.
+    const ACTIVE_STATUSES = ['in_progress', 'in-progress', 'ringing', 'room_created', 'queued']
 
     const checkActiveCall = async () => {
       if (document.visibilityState === 'hidden') return
@@ -54,17 +51,11 @@ export function CustomerDetailClient({
         const data = await res.json()
         const latest = data.data?.[0]
         const status = String(latest?.call_status || latest?.status || '').toLowerCase()
-        // Only treat recent calls as active — a stale webrtc_ready from a dead room shouldn't reopen the modal.
         const ageMs = latest?.created_at ? Date.now() - new Date(latest.created_at).getTime() : Infinity
         if (latest && ACTIVE_STATUSES.includes(status) && ageMs < 15 * 60 * 1000) {
-          if (!activeCallId) {
-            setIsAutoOpened(true) // Assumed auto opened if detected by polling first
-          }
           setActiveCallId(latest._id)
-          setIsLiveCallOpen(true)
           setIsCallActive(true)
         } else {
-          setIsLiveCallOpen(false)
           setActiveCallId(undefined)
           setIsCallActive(false)
         }
@@ -72,13 +63,11 @@ export function CustomerDetailClient({
         console.error('Failed to poll active calls', e)
       }
     }
-    
+
     checkActiveCall()
-    // Poll fast so the in-app call console appears promptly once the room is ready
-    // (was 5s — felt laggy when answering a freshly-fired call).
-    const interval = setInterval(checkActiveCall, 2000)
+    const interval = setInterval(checkActiveCall, 5000)
     return () => clearInterval(interval)
-  }, [lead._id, activeCallId])
+  }, [lead._id])
 
   const handleManualCall = async () => {
     try {
@@ -92,10 +81,9 @@ export function CustomerDetailClient({
       })
       const data = await res.json()
       if (data.ok && data.call_id) {
-        setIsAutoOpened(false)
         setActiveCallId(data.call_id)
-        setIsLiveCallOpen(true)
         setIsCallActive(true)
+        toast.success('Call started — watch it live in Call Logs')
       } else {
         toast.error(data.error || 'Manual call failed')
       }
@@ -232,14 +220,6 @@ export function CustomerDetailClient({
           <ActionItemsTab leadId={lead._id} actions={actions} setActions={setActions} />
         </TabsContent>
       </Tabs>
-
-      <LiveCallModal 
-        open={isLiveCallOpen} 
-        onOpenChange={setIsLiveCallOpen} 
-        lead={lead}
-        activeCallId={activeCallId}
-        isAutoOpened={isAutoOpened}
-      />
 
       <ManualOverrideDialog
         open={showOverrideDialog}

@@ -787,8 +787,41 @@ async function calculateAffordability(payload: VoiceToolPayload) {
   }
 }
 
+// Hard per-tool deadline. The agents framework silently drops a tool call whose
+// output never arrives ("function call missing the corresponding function output"),
+// leaving the LLM waiting forever → "job is unresponsive" → zombie in-progress call
+// with the customer hearing dead air (2 Jul UAT blocker, book_appointment). Racing
+// every tool against a deadline guarantees the LLM ALWAYS gets an output — worst
+// case an apologetic error it can voice — so the session always closes gracefully.
+const TOOL_TIMEOUT_MS = parseInt(process.env.VOICE_TOOL_TIMEOUT_MS || '10000', 10)
+
 export async function dispatchVoiceTool(payload: VoiceToolPayload) {
   const toolName = payload.toolName.replace(/-/g, '_')
+  try {
+    return await Promise.race([
+      executeVoiceTool(payload, toolName),
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error(`tool '${toolName}' exceeded ${TOOL_TIMEOUT_MS}ms deadline`)), TOOL_TIMEOUT_MS)
+      ),
+    ])
+  } catch (err) {
+    const message = (err as Error).message
+    console.error(`[toolRouter] ${toolName} failed:`, message)
+    void recordVoiceToolEvent(payload.voiceCallId, {
+      tool_name: payload.toolName,
+      success: false,
+      result_summary: message.slice(0, 300),
+    }).catch(() => {})
+    // Graceful output instead of a hang/throw: the LLM voices a brief apology and
+    // keeps the conversation alive instead of going silent until the customer hangs up.
+    return {
+      status: 'error',
+      message: `'${toolName}' could not complete right now (${message.slice(0, 120)}). Apologize briefly, tell the customer you will confirm the details on WhatsApp shortly, and continue the conversation. Do NOT retry this tool more than once.`,
+    }
+  }
+}
+
+async function executeVoiceTool(payload: VoiceToolPayload, toolName: string) {
   let result: any
 
   // Clear cache when the call ends to avoid stale data in long-running workers

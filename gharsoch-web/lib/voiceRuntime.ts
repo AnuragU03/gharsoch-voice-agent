@@ -248,15 +248,40 @@ export async function reapStaleCalls(olderThanMinutes = 10): Promise<number> {
     const calls = await getCollection('calls')
     const cutoff = new Date(Date.now() - olderThanMinutes * 60000)
     const nonTerminal = ['queued', 'room_created', 'dialing', 'ringing', 'in-progress', 'active']
-    const res = await calls.updateMany(
-      {
-        created_at: { $lt: cutoff },
-        $or: [{ status: { $in: nonTerminal } }, { voice_status: { $in: nonTerminal } }],
-      },
-      { $set: { status: 'failed', voice_status: 'failed', call_status: 'failed', failure_reason: 'no_answer_or_timeout (auto-finalized)', updated_at: new Date() } }
-    )
-    if (res.modifiedCount) console.log(`[voiceRuntime] reaped ${res.modifiedCount} stale call(s)`)
-    return res.modifiedCount
+    const stale = await calls
+      .find(
+        {
+          created_at: { $lt: cutoff },
+          $or: [{ status: { $in: nonTerminal } }, { voice_status: { $in: nonTerminal } }],
+        },
+        { projection: { _id: 1, transcript: 1 } }
+      )
+      .limit(50)
+      .toArray()
+    if (!stale.length) return 0
+
+    for (const c of stale) {
+      // A call with a real conversation isn't "failed" — the worker died mid-call.
+      // Mark it completed so the transcript/recording read correctly in Call Logs;
+      // only conversation-less dials (never answered) are marked failed.
+      const hadConversation = c.transcript && String(c.transcript).trim().length >= 40
+      await calls.updateOne(
+        { _id: c._id },
+        {
+          $set: hadConversation
+            ? { status: 'completed', voice_status: 'completed', call_status: 'completed', failure_reason: 'worker_died_mid_call (auto-finalized)', ended_at: new Date(), updated_at: new Date() }
+            : { status: 'failed', voice_status: 'failed', call_status: 'failed', failure_reason: 'no_answer_or_timeout (auto-finalized)', updated_at: new Date() },
+        }
+      )
+      // Close the loop the dead worker never did: run the post-call reconciler so
+      // tool-set outcomes apply to the lead, and answer-less dials get the
+      // no-answer + source-aware retry treatment.
+      void import('@/lib/orchestrator/postCall')
+        .then(({ reconcilePostCall }) => reconcilePostCall(String(c._id)))
+        .catch(() => {})
+    }
+    console.log(`[voiceRuntime] reaped ${stale.length} stale call(s)`)
+    return stale.length
   } catch (err) {
     console.error('[voiceRuntime] reapStaleCalls failed (non-fatal):', (err as Error).message)
     return 0

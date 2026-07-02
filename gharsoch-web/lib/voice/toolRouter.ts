@@ -385,8 +385,27 @@ async function updateLeadStatus(payload: VoiceToolPayload, forcedStatus?: string
 async function logCallOutcome(payload: VoiceToolPayload, forcedOutcome?: string) {
   const db = await getDb()
   const { lead_id, call_doc_id } = await resolveVoiceCallContextCached(payload.voiceCallId, payload.metadata)
-  const outcome = forcedOutcome || payload.args.outcome
-  if (!outcome || !VALID_OUTCOMES.includes(outcome)) throw new Error(`Invalid outcome "${outcome}".`)
+  const requestedOutcome = forcedOutcome || payload.args.outcome
+  if (!requestedOutcome || !VALID_OUTCOMES.includes(requestedOutcome)) throw new Error(`Invalid outcome "${requestedOutcome}".`)
+
+  // Anti-phantom-booking guard: the agent sometimes logs `appointment_booked` without
+  // ever calling `book_appointment` (it "confirms" verbally then skips the tool). Never
+  // record a booking that doesn't exist — verify a live, future appointment for this lead
+  // and, if none, downgrade to `callback_requested` so the lead stays in the follow-up
+  // pipeline instead of showing a fake "booked" status.
+  let outcome = requestedOutcome
+  if (outcome === 'appointment_booked' && lead_id) {
+    const appt = await db.collection('appointments').findOne({
+      lead_id: String(lead_id),
+      is_deleted: { $ne: true },
+      status: { $nin: ['cancelled', 'no_show'] },
+      scheduled_at: { $gte: new Date(Date.now() - 6 * 60 * 60 * 1000) },
+    })
+    if (!appt) {
+      console.error(`[logCallOutcome] appointment_booked claimed for lead ${lead_id} but NO appointment exists — downgrading to callback_requested`)
+      outcome = 'callback_requested'
+    }
+  }
 
   if (call_doc_id) {
     await db.collection('calls').updateOne(
@@ -396,6 +415,7 @@ async function logCallOutcome(payload: VoiceToolPayload, forcedOutcome?: string)
           call_outcome: outcome,
           call_summary: payload.args.summary || payload.args.notes || '',
           tool_outcome_logged: true,
+          ...(outcome !== requestedOutcome ? { outcome_downgraded_from: requestedOutcome } : {}),
           updated_at: new Date(),
         },
       }
@@ -412,7 +432,11 @@ async function logCallOutcome(payload: VoiceToolPayload, forcedOutcome?: string)
     }
     if (outcome === 'dnc_requested') { leadUpdate.dnd_status = true; leadUpdate.status = 'dnd' }
     else if (outcome === 'appointment_booked') leadUpdate.status = 'booked'
-    else if (outcome === 'callback_requested' || outcome === 'customer_busy_reschedule') leadUpdate.status = 'follow_up'
+    else if (outcome === 'callback_requested' || outcome === 'customer_busy_reschedule') {
+      leadUpdate.status = 'follow_up'
+      // A downgraded phantom booking gets a near-term retry so it isn't silently dropped.
+      if (outcome !== requestedOutcome) leadUpdate.next_follow_up_date = new Date(Date.now() + 2 * 60 * 60 * 1000)
+    }
     else if (outcome === 'wrong_number') leadUpdate.status = 'wrong_number'
     else if (outcome === 'not_interested_now') leadUpdate.status = 'contacted'
     else leadUpdate.status = 'contacted'

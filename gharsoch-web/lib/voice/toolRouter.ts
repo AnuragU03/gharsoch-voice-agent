@@ -217,7 +217,76 @@ async function getCustomerContext(payload: VoiceToolPayload) {
   return `Customer: ${aliasedLead.name}, Language: ${aliasedLead.preferred_language || 'Not specified'}, Budget: ${aliasedLead.budget_range_structured || 'Not specified'}, Location: ${(aliasedLead.location_preference || []).join(', ') || 'Not specified'}, Last visit: ${aliasedLead.last_visit_property_title || 'None'}, Visit summary: ${aliasedLead.last_visit_summary || 'None'}, Lead status: ${aliasedLead.status || 'unknown'}, Last call: ${aliasedLead.last_call_summary || 'None'}, Payments: ${paymentInfo}, Pending actions: ${pendingActions}`
 }
 
+// One booking at a time per call: the LLM sometimes fires book_appointment twice in
+// PARALLEL (28 Jun call: two bookings landed in the same millisecond), which slipped
+// past the read-then-check de-dupe guard below and created 3 appointments in one call.
+// Serializing per voiceCallId makes the second invocation see the first's
+// appointment_id on the call doc and take the UPDATE path instead of inserting.
+const bookingChains = new Map<string, Promise<any>>()
+
 async function bookAppointment(payload: VoiceToolPayload) {
+  const key = payload.voiceCallId || 'global'
+  const prev = bookingChains.get(key) ?? Promise.resolve()
+  const next = prev.catch(() => {}).then(() => bookAppointmentInner(payload))
+  bookingChains.set(key, next)
+  try {
+    return await next
+  } finally {
+    if (bookingChains.get(key) === next) bookingChains.delete(key)
+  }
+}
+
+/** '9am' / '10:30pm' → fractional 24h hours (9, 22.5). Null if unparseable. */
+function parseSlotHour(s: string): number | null {
+  const m = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)$/i.exec(String(s || '').trim())
+  if (!m) return null
+  let h = parseInt(m[1], 10) % 12
+  if (/pm/i.test(m[3])) h += 12
+  return h + (m[2] ? parseInt(m[2], 10) / 60 : 0)
+}
+
+/**
+ * Working-hours guard: bookings must fall inside the broker's availability_slots.
+ * The conflict policy only checked appointment overlaps, so out-of-window times
+ * sailed through: 9:00 AM against a 10am-6pm window (23 Jun), and 8:30 PM stored
+ * when the customer asked for 3 PM because the LLM sent a UTC-suffixed timestamp
+ * (28 Jun). Returns a slot_unavailable result for the LLM to re-confirm, or null.
+ */
+async function checkWithinWorkingHours(db: any, brokerId: string, scheduledAt: Date) {
+  if (!brokerId) return null
+  let broker: any = null
+  try {
+    broker = await db.collection('users').findOne(
+      ObjectId.isValid(brokerId)
+        ? { $or: [{ _id: new ObjectId(brokerId) }, { brokerage_id: brokerId }] }
+        : { brokerage_id: brokerId }
+    )
+  } catch {
+    return null
+  }
+  const slots: any[] = broker?.availability_slots || []
+  if (!slots.length) return null // no configured hours — don't block
+
+  const ist = new Date(scheduledAt.getTime() + 5.5 * 3600 * 1000)
+  const day = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][ist.getUTCDay()]
+  const hour = ist.getUTCHours() + ist.getUTCMinutes() / 60
+  const daySlots = slots.filter((s) => String(s.day).toLowerCase() === day.toLowerCase())
+  const within = daySlots.some((s) => {
+    const start = parseSlotHour(s.start)
+    const end = parseSlotHour(s.end)
+    return start != null && end != null && hour >= start && hour < end
+  })
+  if (within) return null
+
+  const humanTime = scheduledAt.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', hour: 'numeric', minute: '2-digit', hour12: true })
+  const windows = (daySlots.length ? daySlots : slots).map((s) => `${s.day} ${s.start}-${s.end}`).join(', ')
+  return {
+    status: 'slot_unavailable',
+    message: `${humanTime} IST is OUTSIDE the broker's working hours (${windows}). Re-confirm an in-hours time with the customer — times are IST.`,
+  }
+}
+
+async function bookAppointmentInner(payload: VoiceToolPayload) {
   const db = await getDb()
   const { broker_id, lead_id, lead, call_doc_id, call } = await resolveVoiceCallContextCached(payload.voiceCallId, payload.metadata)
   if (!lead_id || !lead) throw new Error('Could not resolve lead context to book appointment.')
@@ -236,6 +305,9 @@ async function bookAppointment(payload: VoiceToolPayload) {
   if (!scheduledAt) {
     throw new Error('Could not parse appointment time. Send scheduled_at as an ISO datetime or preferred_date plus preferred_time.')
   }
+
+  const outsideHours = await checkWithinWorkingHours(db, resolvedBrokerId, scheduledAt)
+  if (outsideHours) return outsideHours
 
   // Conflict → return the suggested alternative slots so the agent can offer them
   // instead of dead-ending with a raw "Tool failed" (fix: slot-unavailable spiral).
@@ -394,6 +466,27 @@ async function logCallOutcome(payload: VoiceToolPayload, forcedOutcome?: string)
   // and, if none, downgrade to `callback_requested` so the lead stays in the follow-up
   // pipeline instead of showing a fake "booked" status.
   let outcome = requestedOutcome
+
+  // Voicemail/IVR guard: voicemail greetings repeatedly got leads KILLED in UAT —
+  // marked wrong_number (lead → dead) or not_interested on "your call has been
+  // forwarded to voicemail" / "at the tone please record" / Truecaller screening.
+  // If the customer side shows machine markers and there was no real conversation,
+  // the only correct outcome is no_answer — the lead stays alive for retry.
+  const LEAD_KILLING = ['wrong_number', 'not_interested_now', 'hard_no', 'dnc_requested', 'existing_customer']
+  if (LEAD_KILLING.includes(outcome) && call_doc_id) {
+    const VOICEMAIL_MARKERS = /record your message|forwarded to voicemail|is not available|not availabl|no longer being recorded|at the tone|please record|call screening|see if this person|leave a message|रिकॉर्ड योर|रिकॉर्ड कर|फॉरवर्डेड|वॉइसमेल|नॉट अवेलेबल|अवेलेबल|टोन प्लीज|फिनिश्ड रिकॉर्डिंग|हैंग अप/i
+    const doc = await db.collection('calls').findOne(
+      { _id: new ObjectId(call_doc_id) },
+      { projection: { transcript: 1 } }
+    )
+    const customerTurns = String(doc?.transcript || '')
+      .split('\n')
+      .filter((l) => l.startsWith('Customer:'))
+    if (customerTurns.length <= 4 && VOICEMAIL_MARKERS.test(customerTurns.join(' '))) {
+      console.warn(`[logCallOutcome] voicemail/IVR markers in transcript — downgrading '${outcome}' to no_answer (lead stays active)`)
+      outcome = 'no_answer'
+    }
+  }
   if (outcome === 'appointment_booked' && lead_id) {
     const appt = await db.collection('appointments').findOne({
       lead_id: String(lead_id),
@@ -607,7 +700,10 @@ async function findActiveAppointment(db: any, payload: VoiceToolPayload, lead_id
 // narrated to the customer as "Bhandup options" (Customer UAT call, 2 Jul).
 // Map heard-forms → the canonical locality token used in the properties collection.
 const LOCALITY_ALIASES: Array<[RegExp, string]> = [
-  [/कांजुर|संजूर|खंजूर|पंजुर|kanjur|khanjur|sanjur|panjur|kanjoor/i, 'Kanjurmarg'],
+  // Kanjurmarg is the most STT-mangled locality in the call corpus: कांजूर/कंजूर
+  // (vowel-length variants), खजूरमार्ग "Khajurmarg", संजूर/पंजुर "Sanjur/Panjur".
+  [/क[ां]+ज[ूु]र|कंज[ूु]र|संज[ूु]र|खंज[ूु]र|खज[ूु]र|पंज[ूु]र|kanjur|khanjur|khajur|sanjur|panjur|kanjoor/i, 'Kanjurmarg'],
+  [/परेल|parel/i, 'Parel'],
   [/भांडुप|भंडुप|bhandup|bhandoop/i, 'Bhandup'],
   [/विक्रोली|विखरोली|vikhroli|vikroli|vikhorli/i, 'Vikhroli'],
   [/अंधेरी|andheri/i, 'Andheri'],
@@ -652,6 +748,9 @@ async function searchProperties(payload: VoiceToolPayload) {
     filter.$or = [
       { location: { $regex: escapeRegex(loc), $options: 'i' } },
       { city: { $regex: escapeRegex(loc), $options: 'i' } },
+      // Customers also search by BUILDER name ("Runwal में क्या है?") — match it too,
+      // else the tool said "nothing available in Runwal" while Runwal listings existed.
+      { builder: { $regex: escapeRegex(loc), $options: 'i' } },
     ]
   }
   if (propertyType) filter.type = { $regex: String(propertyType).replace(/\s+/g, '\\s*'), $options: 'i' }
@@ -926,7 +1025,11 @@ async function executeVoiceTool(payload: VoiceToolPayload, toolName: string) {
       break
     case 'mark_wrong_number':
       result = await logCallOutcome({ ...payload, args: { ...payload.args, outcome: 'wrong_number' } }, 'wrong_number')
-      await updateLeadStatus({ ...payload, args: { ...payload.args, status: 'wrong_number' } }, 'wrong_number')
+      // The voicemail guard inside logCallOutcome may downgrade to no_answer —
+      // only hard-mark the lead when the wrong_number outcome actually stood.
+      if ((result as any)?.outcome === 'wrong_number') {
+        await updateLeadStatus({ ...payload, args: { ...payload.args, status: 'wrong_number' } }, 'wrong_number')
+      }
       break
     case 'handle_dispute':
       result = await logCallOutcome({ ...payload, args: { ...payload.args, outcome: 'dnc_requested' } }, 'dnc_requested')

@@ -225,6 +225,17 @@ export default defineAgent({
         } catch {
           // playout wait is best-effort
         }
+        // Finalize the call record BEFORE deleting the room. The framework sometimes
+        // tears the job down on room deletion without running shutdown callbacks
+        // (Customer call, 3 Jul: "room deleted" logged, then silence — no finalize, no
+        // transcript file; the reaper had to self-heal 10 min later and the call sat
+        // "in-progress" meanwhile). finalizeCall is idempotent, so the shutdown
+        // callback re-running it is harmless.
+        try {
+          await finalizeCall(roomName, (Date.now() - callStart) / 1000)
+        } catch (err) {
+          console.warn('[voice-agent] pre-teardown finalize failed (shutdown callback will retry):', (err as Error).message)
+        }
         try {
           await ctx.deleteRoom()
           console.log(`[voice-agent] room deleted: ${roomName}`)

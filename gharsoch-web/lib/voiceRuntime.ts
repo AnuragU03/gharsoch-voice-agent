@@ -245,7 +245,13 @@ async function updateCallRecord(roomName: string, patch: Record<string, any>) {
  * marking it 'failed' (no_answer_or_timeout) so call logs/statuses stay accurate and
  * nothing lingers. Cheap, idempotent; runs fire-and-forget on each dial.
  */
-export async function reapStaleCalls(olderThanMinutes = 10): Promise<number> {
+// Self-heal threshold: must exceed the longest LEGITIMATE call measured from dial
+// time — ring (~45s) + MAX_CALL_DURATION_SECONDS (5 min hard cap) + teardown (~30s)
+// ≈ 6¼ min — else the reaper finalizes a live call mid-conversation. 7 min is the
+// safe floor for the current 5-min cap; env-tunable if the cap ever changes.
+const REAP_STALE_MINUTES = parseInt(process.env.REAP_STALE_MINUTES || '7', 10)
+
+export async function reapStaleCalls(olderThanMinutes = REAP_STALE_MINUTES): Promise<number> {
   try {
     const calls = await getCollection('calls')
     const cutoff = new Date(Date.now() - olderThanMinutes * 60000)

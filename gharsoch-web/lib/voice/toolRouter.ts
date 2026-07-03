@@ -217,7 +217,76 @@ async function getCustomerContext(payload: VoiceToolPayload) {
   return `Customer: ${aliasedLead.name}, Language: ${aliasedLead.preferred_language || 'Not specified'}, Budget: ${aliasedLead.budget_range_structured || 'Not specified'}, Location: ${(aliasedLead.location_preference || []).join(', ') || 'Not specified'}, Last visit: ${aliasedLead.last_visit_property_title || 'None'}, Visit summary: ${aliasedLead.last_visit_summary || 'None'}, Lead status: ${aliasedLead.status || 'unknown'}, Last call: ${aliasedLead.last_call_summary || 'None'}, Payments: ${paymentInfo}, Pending actions: ${pendingActions}`
 }
 
+// One booking at a time per call: the LLM sometimes fires book_appointment twice in
+// PARALLEL (28 Jun call: two bookings landed in the same millisecond), which slipped
+// past the read-then-check de-dupe guard below and created 3 appointments in one call.
+// Serializing per voiceCallId makes the second invocation see the first's
+// appointment_id on the call doc and take the UPDATE path instead of inserting.
+const bookingChains = new Map<string, Promise<any>>()
+
 async function bookAppointment(payload: VoiceToolPayload) {
+  const key = payload.voiceCallId || 'global'
+  const prev = bookingChains.get(key) ?? Promise.resolve()
+  const next = prev.catch(() => {}).then(() => bookAppointmentInner(payload))
+  bookingChains.set(key, next)
+  try {
+    return await next
+  } finally {
+    if (bookingChains.get(key) === next) bookingChains.delete(key)
+  }
+}
+
+/** '9am' / '10:30pm' → fractional 24h hours (9, 22.5). Null if unparseable. */
+function parseSlotHour(s: string): number | null {
+  const m = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)$/i.exec(String(s || '').trim())
+  if (!m) return null
+  let h = parseInt(m[1], 10) % 12
+  if (/pm/i.test(m[3])) h += 12
+  return h + (m[2] ? parseInt(m[2], 10) / 60 : 0)
+}
+
+/**
+ * Working-hours guard: bookings must fall inside the broker's availability_slots.
+ * The conflict policy only checked appointment overlaps, so out-of-window times
+ * sailed through: 9:00 AM against a 10am-6pm window (23 Jun), and 8:30 PM stored
+ * when the customer asked for 3 PM because the LLM sent a UTC-suffixed timestamp
+ * (28 Jun). Returns a slot_unavailable result for the LLM to re-confirm, or null.
+ */
+async function checkWithinWorkingHours(db: any, brokerId: string, scheduledAt: Date) {
+  if (!brokerId) return null
+  let broker: any = null
+  try {
+    broker = await db.collection('users').findOne(
+      ObjectId.isValid(brokerId)
+        ? { $or: [{ _id: new ObjectId(brokerId) }, { brokerage_id: brokerId }] }
+        : { brokerage_id: brokerId }
+    )
+  } catch {
+    return null
+  }
+  const slots: any[] = broker?.availability_slots || []
+  if (!slots.length) return null // no configured hours — don't block
+
+  const ist = new Date(scheduledAt.getTime() + 5.5 * 3600 * 1000)
+  const day = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][ist.getUTCDay()]
+  const hour = ist.getUTCHours() + ist.getUTCMinutes() / 60
+  const daySlots = slots.filter((s) => String(s.day).toLowerCase() === day.toLowerCase())
+  const within = daySlots.some((s) => {
+    const start = parseSlotHour(s.start)
+    const end = parseSlotHour(s.end)
+    return start != null && end != null && hour >= start && hour < end
+  })
+  if (within) return null
+
+  const humanTime = scheduledAt.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', hour: 'numeric', minute: '2-digit', hour12: true })
+  const windows = (daySlots.length ? daySlots : slots).map((s) => `${s.day} ${s.start}-${s.end}`).join(', ')
+  return {
+    status: 'slot_unavailable',
+    message: `${humanTime} IST is OUTSIDE the broker's working hours (${windows}). Re-confirm an in-hours time with the customer — times are IST.`,
+  }
+}
+
+async function bookAppointmentInner(payload: VoiceToolPayload) {
   const db = await getDb()
   const { broker_id, lead_id, lead, call_doc_id, call } = await resolveVoiceCallContextCached(payload.voiceCallId, payload.metadata)
   if (!lead_id || !lead) throw new Error('Could not resolve lead context to book appointment.')
@@ -237,6 +306,9 @@ async function bookAppointment(payload: VoiceToolPayload) {
     throw new Error('Could not parse appointment time. Send scheduled_at as an ISO datetime or preferred_date plus preferred_time.')
   }
 
+  const outsideHours = await checkWithinWorkingHours(db, resolvedBrokerId, scheduledAt)
+  if (outsideHours) return outsideHours
+
   // Conflict → return the suggested alternative slots so the agent can offer them
   // instead of dead-ending with a raw "Tool failed" (fix: slot-unavailable spiral).
   const conflictResult = (err: unknown) => {
@@ -244,7 +316,13 @@ async function bookAppointment(payload: VoiceToolPayload) {
       const alternatives = err.alternatives
         .map((iso) => new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', hour: 'numeric', minute: '2-digit', hour12: true }))
         .join(', ')
-      return { status: 'slot_unavailable', message: `That time is already taken. Offer the customer one of these instead: ${alternatives || 'ask for another day or time'}.`, alternatives: err.alternatives }
+      // Surface WHY (Mongo appointment overlap vs the broker's Google Calendar being
+      // busy) — the generic "already taken" made personal-calendar blocks look like
+      // hallucinated conflicts during UAT.
+      const why = /google calendar/i.test(err.message)
+        ? "The broker's personal calendar is busy at that time."
+        : 'That time overlaps an existing appointment.'
+      return { status: 'slot_unavailable', message: `${why} Offer the customer one of these instead: ${alternatives || 'ask for another day or time'}.`, alternatives: err.alternatives }
     }
     return null
   }
@@ -283,6 +361,34 @@ async function bookAppointment(payload: VoiceToolPayload) {
       scheduled_at: updated?.scheduled_at,
       ends_at: updated?.ends_at,
       message: `Appointment updated to ${new Date(updated?.scheduled_at || scheduledAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST.`,
+    }
+  }
+
+  // Per-LEAD guard: one upcoming appointment per customer unless they explicitly
+  // want an extra one. Without this the agent booked a SECOND Saturday slot for a
+  // lead who already had 12:30 booked (3 Jul UAT) — then spiraled through conflicts
+  // largely caused by the lead's own existing appointment. Surface the booking and
+  // let the LLM confirm it or reschedule instead.
+  if (!payload.args.book_additional) {
+    const existingForLead = await db.collection('appointments').findOne(
+      {
+        lead_id: String(lead_id),
+        is_deleted: { $ne: true },
+        status: { $nin: ['cancelled', 'completed', 'no_show'] },
+        scheduled_at: { $gte: new Date() },
+      },
+      { sort: { scheduled_at: 1 } }
+    )
+    if (existingForLead) {
+      const when = new Date(existingForLead.scheduled_at).toLocaleString('en-IN', {
+        timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit', hour12: true,
+      })
+      return {
+        status: 'already_booked',
+        appointment_id: String(existingForLead._id),
+        scheduled_at: existingForLead.scheduled_at,
+        message: `This customer ALREADY has an upcoming appointment on ${when} IST. Tell them so. Keep it, or use reschedule_appointment to move it. Only if they explicitly want a SEPARATE extra visit, call book_appointment again with book_additional=true.`,
+      }
     }
   }
 
@@ -394,6 +500,27 @@ async function logCallOutcome(payload: VoiceToolPayload, forcedOutcome?: string)
   // and, if none, downgrade to `callback_requested` so the lead stays in the follow-up
   // pipeline instead of showing a fake "booked" status.
   let outcome = requestedOutcome
+
+  // Voicemail/IVR guard: voicemail greetings repeatedly got leads KILLED in UAT —
+  // marked wrong_number (lead → dead) or not_interested on "your call has been
+  // forwarded to voicemail" / "at the tone please record" / Truecaller screening.
+  // If the customer side shows machine markers and there was no real conversation,
+  // the only correct outcome is no_answer — the lead stays alive for retry.
+  const LEAD_KILLING = ['wrong_number', 'not_interested_now', 'hard_no', 'dnc_requested', 'existing_customer']
+  if (LEAD_KILLING.includes(outcome) && call_doc_id) {
+    const VOICEMAIL_MARKERS = /record your message|forwarded to voicemail|is not available|not availabl|no longer being recorded|at the tone|please record|call screening|see if this person|leave a message|रिकॉर्ड योर|रिकॉर्ड कर|फॉरवर्डेड|वॉइसमेल|नॉट अवेलेबल|अवेलेबल|टोन प्लीज|फिनिश्ड रिकॉर्डिंग|हैंग अप/i
+    const doc = await db.collection('calls').findOne(
+      { _id: new ObjectId(call_doc_id) },
+      { projection: { transcript: 1 } }
+    )
+    const customerTurns = String(doc?.transcript || '')
+      .split('\n')
+      .filter((l) => l.startsWith('Customer:'))
+    if (customerTurns.length <= 4 && VOICEMAIL_MARKERS.test(customerTurns.join(' '))) {
+      console.warn(`[logCallOutcome] voicemail/IVR markers in transcript — downgrading '${outcome}' to no_answer (lead stays active)`)
+      outcome = 'no_answer'
+    }
+  }
   if (outcome === 'appointment_booked' && lead_id) {
     const appt = await db.collection('appointments').findOne({
       lead_id: String(lead_id),
@@ -600,6 +727,46 @@ async function findActiveAppointment(db: any, payload: VoiceToolPayload, lead_id
 }
 
 /** Restored Vapi-era tool: live property search against real inventory. */
+// Locality aliases: the LLM passes the area exactly as the customer said it — often
+// Devanagari ("भांडुप") or STT-mangled transliteration ("Panjur Marg" / "Sanjur Marg"
+// for Kanjurmarg). A raw regex against the English `location` field then matches
+// nothing, the location filter was silently dropped, and Andheri listings were
+// narrated to the customer as "Bhandup options" (Customer UAT call, 2 Jul).
+// Map heard-forms → the canonical locality token used in the properties collection.
+const LOCALITY_ALIASES: Array<[RegExp, string]> = [
+  // Kanjurmarg is the most STT-mangled locality in the call corpus: कांजूर/कंजूर
+  // (vowel-length variants), खजूरमार्ग "Khajurmarg", संजूर/पंजुर "Sanjur/Panjur".
+  [/क[ां]+ज[ूु]र|कंज[ूु]र|संज[ूु]र|खंज[ूु]र|खज[ूु]र|पंज[ूु]र|kanjur|khanjur|khajur|sanjur|panjur|kanjoor/i, 'Kanjurmarg'],
+  [/परेल|parel/i, 'Parel'],
+  [/भांडुप|भंडुप|bhandup|bhandoop/i, 'Bhandup'],
+  [/विक्रोली|विखरोली|vikhroli|vikroli|vikhorli/i, 'Vikhroli'],
+  [/अंधेरी|andheri/i, 'Andheri'],
+  [/गोरेगांव|गोरेगाव|goregaon|goregaun/i, 'Goregaon'],
+  [/मलाड|malad/i, 'Malad'],
+  [/बोरीवली|बोरिवली|borivali|borivli|borivalli/i, 'Borivali'],
+  [/पवई|powai/i, 'Powai'],
+  [/चेंबूर|chembur/i, 'Chembur'],
+  [/घाटकोपर|ghatkopar/i, 'Ghatkopar'],
+  [/बांद्रा|बंद्रा|bandra/i, 'Bandra'],
+  [/कांदिवली|kandivali|kandivli/i, 'Kandivali'],
+  [/वर्ली|worli/i, 'Worli'],
+  [/मुलुंड|mulund/i, 'Mulund'],
+  [/ठाणे|thane/i, 'Thane'],
+  [/ऐरोली|airoli/i, 'Airoli'],
+  [/उल्वे|ulwe/i, 'Ulwe'],
+]
+
+function canonicalLocality(raw: string): string {
+  for (const [re, canon] of LOCALITY_ALIASES) {
+    if (re.test(raw)) return canon
+  }
+  return raw
+}
+
+function escapeRegex(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
 async function searchProperties(payload: VoiceToolPayload) {
   const db = await getDb()
   const { lead } = await resolveVoiceCallContextCached(payload.voiceCallId, payload.metadata)
@@ -609,20 +776,28 @@ async function searchProperties(payload: VoiceToolPayload) {
   const maxPriceLakhs = Number(payload.args.max_budget_lakhs || payload.args.budget_lakhs || 0)
 
   const filter: Record<string, any> = { is_deleted: { $ne: true }, status: 'available' }
+  let loc = ''
   if (location) {
-    const loc = String(location).split(',')[0].trim()
+    loc = canonicalLocality(String(location).split(',')[0].trim())
     filter.$or = [
-      { location: { $regex: loc, $options: 'i' } },
-      { city: { $regex: loc, $options: 'i' } },
+      { location: { $regex: escapeRegex(loc), $options: 'i' } },
+      { city: { $regex: escapeRegex(loc), $options: 'i' } },
+      // Customers also search by BUILDER name ("Runwal में क्या है?") — match it too,
+      // else the tool said "nothing available in Runwal" while Runwal listings existed.
+      { builder: { $regex: escapeRegex(loc), $options: 'i' } },
     ]
   }
   if (propertyType) filter.type = { $regex: String(propertyType).replace(/\s+/g, '\\s*'), $options: 'i' }
   if (maxPriceLakhs > 0) filter.price = { $lte: maxPriceLakhs * 100_000 }
 
   let results = await db.collection('properties').find(filter).limit(3).toArray()
+  let locationRelaxed = false
   if (!results.length && filter.$or) {
-    // Relax location if nothing matched — better to offer something nearby than nothing.
+    // Relax location if nothing matched — better to offer something nearby than
+    // nothing. But NEVER let the agent present these as the requested area: the
+    // relaxed-result message below explicitly flags that the requested area is empty.
     delete filter.$or
+    locationRelaxed = true
     results = await db.collection('properties').find(filter).limit(3).toArray()
   }
   if (!results.length) {
@@ -633,7 +808,15 @@ async function searchProperties(payload: VoiceToolPayload) {
     const priceLakhs = p.price ? `${Math.round(p.price / 100_000)} lakhs` : 'price on request'
     return `${p.title} by ${p.builder || p.builder_name || 'reputed builder'} — ${p.type || ''} in ${p.location || p.city || ''}, around ${priceLakhs}`
   })
-  return { found: results.length, properties: lines, message: `Found ${results.length} matching option(s): ${lines.join(' | ')}` }
+  if (locationRelaxed) {
+    return {
+      found: results.length,
+      requested_location_available: false,
+      properties: lines,
+      message: `IMPORTANT: we have NO properties in ${loc} right now. Tell the customer honestly that nothing is available in ${loc} at the moment, THEN offer these alternatives naming each property's REAL area — never present them as ${loc}: ${lines.join(' | ')}`,
+    }
+  }
+  return { found: results.length, requested_location_available: true, properties: lines, message: `Found ${results.length} matching option(s): ${lines.join(' | ')}` }
 }
 
 /** Restored: reschedule the lead's upcoming appointment (policy-checked, calendar + WhatsApp synced). */
@@ -787,8 +970,41 @@ async function calculateAffordability(payload: VoiceToolPayload) {
   }
 }
 
+// Hard per-tool deadline. The agents framework silently drops a tool call whose
+// output never arrives ("function call missing the corresponding function output"),
+// leaving the LLM waiting forever → "job is unresponsive" → zombie in-progress call
+// with the customer hearing dead air (2 Jul UAT blocker, book_appointment). Racing
+// every tool against a deadline guarantees the LLM ALWAYS gets an output — worst
+// case an apologetic error it can voice — so the session always closes gracefully.
+const TOOL_TIMEOUT_MS = parseInt(process.env.VOICE_TOOL_TIMEOUT_MS || '10000', 10)
+
 export async function dispatchVoiceTool(payload: VoiceToolPayload) {
   const toolName = payload.toolName.replace(/-/g, '_')
+  try {
+    return await Promise.race([
+      executeVoiceTool(payload, toolName),
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error(`tool '${toolName}' exceeded ${TOOL_TIMEOUT_MS}ms deadline`)), TOOL_TIMEOUT_MS)
+      ),
+    ])
+  } catch (err) {
+    const message = (err as Error).message
+    console.error(`[toolRouter] ${toolName} failed:`, message)
+    void recordVoiceToolEvent(payload.voiceCallId, {
+      tool_name: payload.toolName,
+      success: false,
+      result_summary: message.slice(0, 300),
+    }).catch(() => {})
+    // Graceful output instead of a hang/throw: the LLM voices a brief apology and
+    // keeps the conversation alive instead of going silent until the customer hangs up.
+    return {
+      status: 'error',
+      message: `'${toolName}' could not complete right now (${message.slice(0, 120)}). Apologize briefly, tell the customer you will confirm the details on WhatsApp shortly, and continue the conversation. Do NOT retry this tool more than once.`,
+    }
+  }
+}
+
+async function executeVoiceTool(payload: VoiceToolPayload, toolName: string) {
   let result: any
 
   // Clear cache when the call ends to avoid stale data in long-running workers
@@ -843,7 +1059,11 @@ export async function dispatchVoiceTool(payload: VoiceToolPayload) {
       break
     case 'mark_wrong_number':
       result = await logCallOutcome({ ...payload, args: { ...payload.args, outcome: 'wrong_number' } }, 'wrong_number')
-      await updateLeadStatus({ ...payload, args: { ...payload.args, status: 'wrong_number' } }, 'wrong_number')
+      // The voicemail guard inside logCallOutcome may downgrade to no_answer —
+      // only hard-mark the lead when the wrong_number outcome actually stood.
+      if ((result as any)?.outcome === 'wrong_number') {
+        await updateLeadStatus({ ...payload, args: { ...payload.args, status: 'wrong_number' } }, 'wrong_number')
+      }
       break
     case 'handle_dispute':
       result = await logCallOutcome({ ...payload, args: { ...payload.args, outcome: 'dnc_requested' } }, 'dnc_requested')

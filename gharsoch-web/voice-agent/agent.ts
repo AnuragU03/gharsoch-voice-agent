@@ -26,12 +26,47 @@ export interface ToolDeps {
   tts: SarvamTTS
   /** Schedule call teardown after `delaySeconds` (idempotent). */
   hangup: (delaySeconds: number) => void
+  /** Speak a line immediately (session.say) — used for deterministic hold lines. */
+  say?: (text: string) => void
 }
+
+// Deterministic hold line: the prompt asked the LLM to say "एक second…" before slow
+// tools, but gpt-4o-mini usually emits a bare tool call with no text — so customers
+// heard 5-10s of dead air during search/booking and thought the call dropped (3 Jul
+// UAT). Speak the filler from CODE the moment a slow tool starts. Rate-limited per
+// call so a burst of tool calls doesn't chant it repeatedly.
+const SLOW_TOOLS = new Set([
+  'book_appointment',
+  'schedule_appointment',
+  'search_properties',
+  'check_availability',
+  'reschedule_appointment',
+  'cancel_appointment',
+])
+const HOLD_LINES: Record<string, string> = {
+  'hi-IN': 'एक second जी, अभी check करता हूँ…',
+  'en-IN': 'One moment please, let me check that for you…',
+  'mr-IN': 'एक मिनिट हं, बघतो…',
+}
+const HOLD_LINE_COOLDOWN_MS = 12_000
+const lastHoldLineAt = new Map<string, number>()
 
 async function callBusinessTool(deps: ToolDeps, toolName: string, args: Record<string, any>): Promise<string> {
   // gpt-4o-mini frequently sends null for omitted optional fields — drop them so
   // downstream business logic sees clean, absent values.
   const cleanArgs = Object.fromEntries(Object.entries(args || {}).filter(([, v]) => v !== null && v !== undefined))
+  if (toolName === 'end_call') lastHoldLineAt.delete(deps.voiceCallId)
+  if (SLOW_TOOLS.has(toolName) && deps.say) {
+    const last = lastHoldLineAt.get(deps.voiceCallId) || 0
+    if (Date.now() - last > HOLD_LINE_COOLDOWN_MS) {
+      lastHoldLineAt.set(deps.voiceCallId, Date.now())
+      try {
+        deps.say(HOLD_LINES[deps.tts.currentLanguage] || HOLD_LINES['hi-IN']!)
+      } catch {
+        // hold line is best-effort — never block the tool
+      }
+    }
+  }
   try {
     const result = await dispatchVoiceTool({
       toolCallId: shortuuid(),
@@ -68,6 +103,7 @@ export function buildTools(deps: ToolDeps): llm.ToolContext {
         preferred_time: z.string().nullish().describe('Time the customer confirmed, e.g. "11 AM"'),
         slot_chosen: z.string().nullish().describe('The slot in the customer\'s words, e.g. "Saturday 11 baje"'),
         notes: z.string().nullish().describe('Extra booking context'),
+        book_additional: z.boolean().nullish().describe('Set true ONLY when the customer explicitly wants an EXTRA visit on top of an existing upcoming appointment'),
       }),
       execute: async (args) => {
         const result = await callBusinessTool(deps, 'book_appointment', args)

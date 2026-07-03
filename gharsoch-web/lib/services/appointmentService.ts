@@ -302,8 +302,18 @@ export const appointmentService = {
 
     // Secondary guard: respect the broker's real Google Calendar (catches external
     // events the app didn't create). Fail-open — see checkBrokerAvailability.
+    // HARD 2.5s TIMEOUT: this runs inside the voice tool call — a slow Google API
+    // response here held the agent silent past the framework's tool deadline
+    // ("function call missing the corresponding function output" → job unresponsive
+    // → zombie in-progress call). Slow freebusy = treat as free; the Mongo conflict
+    // check above remains the primary guard.
     if (brokerId) {
-      const fb = await checkBrokerAvailability(String(brokerId), window.start.toISOString(), window.endsAt.toISOString())
+      const fb = await Promise.race([
+        checkBrokerAvailability(String(brokerId), window.start.toISOString(), window.endsAt.toISOString()),
+        new Promise<{ ok: boolean; busy: boolean }>((resolve) =>
+          setTimeout(() => resolve({ ok: false, busy: false }), 2500)
+        ),
+      ])
       if (fb.ok && fb.busy) {
         const alternatives = await appointmentPolicyService.suggestAlternatives({
           brokerId,
@@ -361,12 +371,19 @@ export const appointmentService = {
       }
     }
 
-    // G3.5 Google Calendar Sync (Manual path parity with voice tool)
-    console.log('[appointmentService] Calendar sync check. broker_id:', document.broker_id || 'MISSING')
-    if (document.broker_id) {
+    // G3.5 Google Calendar Sync (Manual path parity with voice tool).
+    // FIRE-AND-FORGET: create() runs inside the voice tool call — awaiting the
+    // Google events.insert here (1-3s+) held the agent silent past the tool
+    // deadline and hung the job (the "LiveKit disconnection during booking" UAT
+    // blocker). The appointment is already saved; the calendar event catches up
+    // a moment later and the doc is patched with calendar_event_id when it lands.
+    void (async () => {
+      if (!document.broker_id) {
+        console.log('[appointmentService] Calendar sync skipped: no broker_id on document')
+        return
+      }
       try {
         const broker = bookingBroker
-        console.log('[appointmentService] Broker lookup:', broker ? `found (${broker.name}) via ${broker._id}` : 'NOT FOUND in _id or brokerage_id', 'calendar_enabled:', broker?.google_calendar_enabled)
         if (broker && broker.google_calendar_enabled !== false) {
           const brokerName = broker.name || 'Your Broker'
           const cal = await createCalendarEvent(document.broker_id, {
@@ -386,10 +403,7 @@ export const appointmentService = {
               { _id: result.insertedId },
               { $set: { calendar_event_id: cal.event_id, calendar_event_url: cal.event_url, calendar_provider: 'google', updated_at: new Date() } }
             )
-            document.calendar_event_id = cal.event_id
-            document.calendar_event_url = cal.event_url
-            document.calendar_provider = 'google'
-            console.log('[appointmentService] Calendar event created:', cal.event_id)
+            console.log('[appointmentService] Calendar event created (async):', cal.event_id)
           } else {
             console.error('[appointmentService] Calendar create failed:', cal.error)
           }
@@ -399,37 +413,39 @@ export const appointmentService = {
       } catch (err) {
         console.error('[appointmentService] Calendar threw:', err)
       }
-    } else {
-      console.log('[appointmentService] Calendar sync skipped: no broker_id on document')
-    }
+    })()
 
     // WhatsApp confirmation — both manual and voice bookings flow through here, so
     // sending it once at this point keeps the two paths consistent. Idempotency key
     // guarantees a given appointment+time is confirmed at most once.
+    // FIRE-AND-FORGET for the same reason as the calendar sync above: never make
+    // the voice agent wait on an external send inside the tool call.
     if (lead.phone && document.lead_id) {
-      try {
-        const lang = resolveWhatsappLanguage((lead as any).preferred_language)
-        const serializedAppt = serializeAppointment({ ...document, _id: result.insertedId })
-        const messageText = whatsappService.renderAppointmentConfirmation(
-          lead as any,
-          serializedAppt as any,
-          { ...(bookingBroker || {}), name: bookingBroker?.name || 'Your Broker' } as any,
-          lang
-        )
-        await whatsappService.sendWhatsapp({
-          lead_id: document.lead_id,
-          broker_id: String(document.broker_id || ''),
-          appointment_id: appointmentId,
-          message_type: 'appointment_confirmation',
-          message_text: messageText,
-          language: lang,
-          to_phone: lead.phone,
-          idempotency_key: `appointment_confirmation:${appointmentId}:${window.start.toISOString()}`,
-        })
-        console.log('[appointmentService] WhatsApp confirmation sent for appointment', appointmentId)
-      } catch (err) {
-        console.error('[appointmentService] WhatsApp confirmation failed (non-fatal):', (err as Error).message)
-      }
+      void (async () => {
+        try {
+          const lang = resolveWhatsappLanguage((lead as any).preferred_language)
+          const serializedAppt = serializeAppointment({ ...document, _id: result.insertedId })
+          const messageText = whatsappService.renderAppointmentConfirmation(
+            lead as any,
+            serializedAppt as any,
+            { ...(bookingBroker || {}), name: bookingBroker?.name || 'Your Broker' } as any,
+            lang
+          )
+          await whatsappService.sendWhatsapp({
+            lead_id: document.lead_id,
+            broker_id: String(document.broker_id || ''),
+            appointment_id: appointmentId,
+            message_type: 'appointment_confirmation',
+            message_text: messageText,
+            language: lang,
+            to_phone: lead.phone,
+            idempotency_key: `appointment_confirmation:${appointmentId}:${window.start.toISOString()}`,
+          })
+          console.log('[appointmentService] WhatsApp confirmation sent for appointment', appointmentId)
+        } catch (err) {
+          console.error('[appointmentService] WhatsApp confirmation failed (non-fatal):', (err as Error).message)
+        }
+      })()
     }
 
     return serializeAppointment({ ...document, _id: result.insertedId })

@@ -3,10 +3,17 @@ import { getCollection } from '@/lib/mongodb'
 import { ObjectId } from 'mongodb'
 import { DEFAULT_CALL } from '@/models/Call'
 import { authErrorResponse, requireRole, requireSession } from '@/lib/auth'
+import { reapStaleCalls } from '@/lib/voiceRuntime'
 
 export async function GET(request: NextRequest) {
   try {
     await requireSession()
+
+    // Self-heal zombies on every Call Logs view: a call whose worker died mid-job
+    // stays "in-progress" forever and blocks new dials for that lead. Reaping here
+    // (fire-and-forget, status-only — transcript/recording untouched) means the
+    // list the broker is looking at never shows hour-old "in-progress" ghosts.
+    void reapStaleCalls().catch(() => {})
     // Phase 11.5: filter calls by session.user.brokerage_id through linked leads.
     const { searchParams } = new URL(request.url)
     const direction = searchParams.get('direction')

@@ -244,6 +244,15 @@ export default defineAgent({
       stt: sarvamStt,
       tts: sarvamTts,
       hangup,
+      // Late-bound: the session is created after buildTools(deps). Used by the
+      // deterministic hold line so slow tools never leave the customer in dead air.
+      say: (text: string) => {
+        try {
+          sessionRef?.say(text, { addToChatCtx: false })
+        } catch {
+          // best-effort — never let a filler line break a tool call
+        }
+      },
     }
 
     const agent = new voice.Agent({
@@ -263,8 +272,16 @@ export default defineAgent({
         // Aggressive endpointing: 200ms min (prevent cut-off), 1000ms max (fast response).
         // Indian conversational pace has shorter inter-word pauses than Western English.
         endpointing: { minDelay: 200, maxDelay: 1000 },
-        // Interruption: 350ms duration + 2 words to prevent "hmm"/"haan" from cutting off
-        interruption: { enabled: true, minDuration: 350, minWords: 2 },
+        // Interruption thresholds. 350ms/2-words proved too twitchy on real PSTN calls:
+        // line noise and backchannel ("हाँ", "हम्म") kept cutting the agent mid-sentence —
+        // the call corpus is full of truncated agent turns that then restart, which
+        // customers reported as "audio is not continuous". 600ms + 3 words means only a
+        // real utterance barges in. Env-tunable so ops can adjust without a rebuild.
+        interruption: {
+          enabled: true,
+          minDuration: parseInt(process.env.VOICE_INTERRUPT_MIN_MS || '600', 10),
+          minWords: parseInt(process.env.VOICE_INTERRUPT_MIN_WORDS || '3', 10),
+        },
         // Preemptive generation: start LLM inference before VAD finalizes end-of-turn
         preemptiveGeneration: { enabled: true },
       },

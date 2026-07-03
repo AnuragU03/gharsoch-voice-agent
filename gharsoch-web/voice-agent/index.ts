@@ -244,6 +244,15 @@ export default defineAgent({
       stt: sarvamStt,
       tts: sarvamTts,
       hangup,
+      // Late-bound: the session is created after buildTools(deps). Used by the
+      // deterministic hold line so slow tools never leave the customer in dead air.
+      say: (text: string) => {
+        try {
+          sessionRef?.say(text, { addToChatCtx: false })
+        } catch {
+          // best-effort — never let a filler line break a tool call
+        }
+      },
     }
 
     const agent = new voice.Agent({

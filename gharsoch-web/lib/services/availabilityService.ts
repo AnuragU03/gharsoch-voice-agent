@@ -45,17 +45,24 @@ export const availabilityService = {
     // Advanced: Format configured slots and subtract appointments
     // For Vapi, the response needs to be conversational.
     const slotStrings = slots.map((s: any) => `${s.day} ${s.start}-${s.end}`)
-    // Format booked slots in IST (date-fns `format` uses server-local/UTC, which read
-    // a 5pm IST booking to the agent as "11:30AM").
+    // Booked entries MUST carry the full date, not just the weekday: the window is
+    // two weeks, so "Saturday, 5:00 pm" is ambiguous and the LLM mapped a
+    // NEXT-Saturday booking onto "today", refusing free same-day slots (3 Jul UAT).
+    // Also anchor "today" explicitly so the model can reason about which date is which.
     const bookedDates = appointments.map(a =>
       new Date(a.scheduled_at).toLocaleString('en-IN', {
-        timeZone: 'Asia/Kolkata', weekday: 'long', hour: 'numeric', minute: '2-digit', hour12: true,
+        timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit', hour12: true,
       })
     )
-    
-    let result = `Broker available: ${slotStrings.join(', ')}.`
+    const todayHuman = now.toLocaleString('en-IN', {
+      timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'long',
+    })
+
+    let result = `Today is ${todayHuman}. Broker available: ${slotStrings.join(', ')}.`
     if (bookedDates.length > 0) {
-      result += ` Note, they are already booked on: ${bookedDates.join(', ')}.`
+      result += ` Already booked (all OTHER times are free): ${bookedDates.join('; ')}.`
+    } else {
+      result += ' No existing bookings — all working hours are free.'
     }
     return result
   }

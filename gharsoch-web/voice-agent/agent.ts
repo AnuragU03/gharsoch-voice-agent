@@ -103,6 +103,7 @@ export function buildTools(deps: ToolDeps): llm.ToolContext {
         preferred_time: z.string().nullish().describe('Time the customer confirmed, e.g. "11 AM"'),
         slot_chosen: z.string().nullish().describe('The slot in the customer\'s words, e.g. "Saturday 11 baje"'),
         notes: z.string().nullish().describe('Extra booking context'),
+        book_additional: z.boolean().nullish().describe('Set true ONLY when the customer explicitly wants an EXTRA visit on top of an existing upcoming appointment'),
       }),
       execute: async (args) => {
         const result = await callBusinessTool(deps, 'book_appointment', args)

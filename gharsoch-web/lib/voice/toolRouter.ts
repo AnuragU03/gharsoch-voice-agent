@@ -316,7 +316,13 @@ async function bookAppointmentInner(payload: VoiceToolPayload) {
       const alternatives = err.alternatives
         .map((iso) => new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', hour: 'numeric', minute: '2-digit', hour12: true }))
         .join(', ')
-      return { status: 'slot_unavailable', message: `That time is already taken. Offer the customer one of these instead: ${alternatives || 'ask for another day or time'}.`, alternatives: err.alternatives }
+      // Surface WHY (Mongo appointment overlap vs the broker's Google Calendar being
+      // busy) — the generic "already taken" made personal-calendar blocks look like
+      // hallucinated conflicts during UAT.
+      const why = /google calendar/i.test(err.message)
+        ? "The broker's personal calendar is busy at that time."
+        : 'That time overlaps an existing appointment.'
+      return { status: 'slot_unavailable', message: `${why} Offer the customer one of these instead: ${alternatives || 'ask for another day or time'}.`, alternatives: err.alternatives }
     }
     return null
   }
@@ -355,6 +361,34 @@ async function bookAppointmentInner(payload: VoiceToolPayload) {
       scheduled_at: updated?.scheduled_at,
       ends_at: updated?.ends_at,
       message: `Appointment updated to ${new Date(updated?.scheduled_at || scheduledAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST.`,
+    }
+  }
+
+  // Per-LEAD guard: one upcoming appointment per customer unless they explicitly
+  // want an extra one. Without this the agent booked a SECOND Saturday slot for a
+  // lead who already had 12:30 booked (3 Jul UAT) — then spiraled through conflicts
+  // largely caused by the lead's own existing appointment. Surface the booking and
+  // let the LLM confirm it or reschedule instead.
+  if (!payload.args.book_additional) {
+    const existingForLead = await db.collection('appointments').findOne(
+      {
+        lead_id: String(lead_id),
+        is_deleted: { $ne: true },
+        status: { $nin: ['cancelled', 'completed', 'no_show'] },
+        scheduled_at: { $gte: new Date() },
+      },
+      { sort: { scheduled_at: 1 } }
+    )
+    if (existingForLead) {
+      const when = new Date(existingForLead.scheduled_at).toLocaleString('en-IN', {
+        timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit', hour12: true,
+      })
+      return {
+        status: 'already_booked',
+        appointment_id: String(existingForLead._id),
+        scheduled_at: existingForLead.scheduled_at,
+        message: `This customer ALREADY has an upcoming appointment on ${when} IST. Tell them so. Keep it, or use reschedule_appointment to move it. Only if they explicitly want a SEPARATE extra visit, call book_appointment again with book_additional=true.`,
+      }
     }
   }
 

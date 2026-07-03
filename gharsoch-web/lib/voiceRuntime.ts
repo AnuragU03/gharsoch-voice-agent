@@ -151,7 +151,9 @@ function getSipClient() {
 // SIP_OUTBOUND_TRUNK_ID ("twirp error: object cannot be found"). Resolve the trunk
 // at dial time: prefer the configured id while it still exists, else fall back to the
 // trunk by NAME so recreation never breaks dialing. Cached 5 min to avoid listing per dial.
-const SIP_OUTBOUND_TRUNK_NAME = process.env.SIP_OUTBOUND_TRUNK_NAME || 'gharsoch-plivo-outbound'
+// Default carrier is Vobiz as of 3 Jul (Plivo trial expiring; Plivo trunk removed
+// from the new LiveKit project). Override with SIP_OUTBOUND_TRUNK_NAME per env.
+const SIP_OUTBOUND_TRUNK_NAME = process.env.SIP_OUTBOUND_TRUNK_NAME || 'gharsoch-vobiz-outbound'
 let _trunkCache: { id: string; ts: number } | null = null
 const TRUNK_CACHE_TTL_MS = 5 * 60 * 1000
 

@@ -241,25 +241,28 @@ async function updateCallRecord(roomName: string, patch: Record<string, any>) {
 /**
  * Call finalization: the SIP dial is fire-and-forget, so a call the customer never
  * answers (or where the worker died) is left stuck in a non-terminal state forever.
- * This finalizes any call older than `olderThanMinutes` that's still non-terminal,
- * marking it 'failed' (no_answer_or_timeout) so call logs/statuses stay accurate and
- * nothing lingers. Cheap, idempotent; runs fire-and-forget on each dial.
+ * This finalizes any non-terminal call that has gone SILENT — no doc update for
+ * REAP_STALE_ACTIVITY_MINUTES — so call logs/statuses stay accurate. Idempotent.
  */
-// Self-heal threshold: must exceed the longest LEGITIMATE call measured from dial
-// time — ring (~45s) + MAX_CALL_DURATION_SECONDS (5 min hard cap) + teardown (~30s)
-// ≈ 6¼ min — else the reaper finalizes a live call mid-conversation. 7 min is the
-// safe floor for the current 5-min cap; env-tunable if the cap ever changes.
-const REAP_STALE_MINUTES = parseInt(process.env.REAP_STALE_MINUTES || '7', 10)
+// ACTIVITY-based, not age-based. A live call writes its doc constantly (every
+// transcript line bumps updated_at; the 90s no-conversation watchdog ends any real
+// pause). So "no update for N minutes" reliably means the worker died — regardless
+// of how long the call has been going. This DECOUPLES the reaper from the call-
+// duration cap: a genuine 45-min call keeps updating and is never touched, while a
+// crashed call self-heals ~5 min after it goes silent. 5 min is safely above the
+// 90s watchdog window.
+const REAP_STALE_ACTIVITY_MINUTES = parseInt(process.env.REAP_STALE_ACTIVITY_MINUTES || '5', 10)
 
-export async function reapStaleCalls(olderThanMinutes = REAP_STALE_MINUTES): Promise<number> {
+export async function reapStaleCalls(silentForMinutes = REAP_STALE_ACTIVITY_MINUTES): Promise<number> {
   try {
     const calls = await getCollection('calls')
-    const cutoff = new Date(Date.now() - olderThanMinutes * 60000)
+    const cutoff = new Date(Date.now() - silentForMinutes * 60000)
     const nonTerminal = ['queued', 'room_created', 'dialing', 'ringing', 'in-progress', 'active']
     const stale = await calls
       .find(
         {
-          created_at: { $lt: cutoff },
+          // Last activity (transcript write / status change) older than the window.
+          updated_at: { $lt: cutoff },
           $or: [{ status: { $in: nonTerminal } }, { voice_status: { $in: nonTerminal } }],
         },
         { projection: { _id: 1, transcript: 1 } }

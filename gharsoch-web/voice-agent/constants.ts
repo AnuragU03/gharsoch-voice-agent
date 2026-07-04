@@ -152,7 +152,13 @@ export const VALID_OUTCOMES = [
 ] as const
 
 // ─── Timing ────────────────────────────────────────────────────────────────
-export const MAX_CALL_DURATION_SECONDS = 300 // 5 min hard cap
+// Hard-cap is only a runaway backstop (an agent stuck in a loop), NOT a normal
+// end condition — a genuine customer can talk 30–45 min. 5 min guillotined real
+// bookings right after "yes" (Customer / UAT 3 Jul). 60 min gives every genuine
+// call room; the 90s no-conversation watchdog + participant-left watchdog are what
+// actually end normal calls. env VOICE_MAX_CALL_SECONDS. The stale-call reaper is
+// now activity-based (see lib/voiceRuntime), so this value no longer constrains it.
+export const MAX_CALL_DURATION_SECONDS = parseInt(process.env.VOICE_MAX_CALL_SECONDS || '3600', 10) // 60 min backstop
 export const CONVERSATION_INACTIVITY_TIMEOUT_SECONDS = 90
 export const INACTIVITY_WATCHDOG_INTERVAL_SECONDS = 5
 export const USER_AWAY_TIMEOUT_SECONDS = 20

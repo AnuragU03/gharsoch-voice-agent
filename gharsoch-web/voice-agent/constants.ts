@@ -152,7 +152,13 @@ export const VALID_OUTCOMES = [
 ] as const
 
 // ─── Timing ────────────────────────────────────────────────────────────────
-export const MAX_CALL_DURATION_SECONDS = 300 // 5 min hard cap
+// 5 min was too short: real booking calls (search → availability → slot
+// negotiation → confirm) routinely ran past it and were guillotined mid-booking,
+// right after the customer said "yes" (Customer / UAT 3 Jul). 10 min gives
+// booking conversations room; env-tunable. NOTE: keep REAP_STALE_MINUTES
+// (lib/voiceRuntime) safely ABOVE this + ring + teardown so a long LIVE call is
+// never reaped as failed.
+export const MAX_CALL_DURATION_SECONDS = parseInt(process.env.VOICE_MAX_CALL_SECONDS || '600', 10) // 10 min hard cap
 export const CONVERSATION_INACTIVITY_TIMEOUT_SECONDS = 90
 export const INACTIVITY_WATCHDOG_INTERVAL_SECONDS = 5
 export const USER_AWAY_TIMEOUT_SECONDS = 20

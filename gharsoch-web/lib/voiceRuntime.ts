@@ -246,10 +246,11 @@ async function updateCallRecord(roomName: string, patch: Record<string, any>) {
  * nothing lingers. Cheap, idempotent; runs fire-and-forget on each dial.
  */
 // Self-heal threshold: must exceed the longest LEGITIMATE call measured from dial
-// time — ring (~45s) + MAX_CALL_DURATION_SECONDS (5 min hard cap) + teardown (~30s)
-// ≈ 6¼ min — else the reaper finalizes a live call mid-conversation. 7 min is the
-// safe floor for the current 5-min cap; env-tunable if the cap ever changes.
-const REAP_STALE_MINUTES = parseInt(process.env.REAP_STALE_MINUTES || '7', 10)
+// time — ring (~45s) + MAX_CALL_DURATION_SECONDS (now 10 min) + teardown (~30s)
+// ≈ 11¼ min — else the reaper finalizes a live call mid-conversation. 12 min is
+// the safe floor for the 10-min cap. Keep this ABOVE VOICE_MAX_CALL_SECONDS/60 + 2
+// if you ever change the cap.
+const REAP_STALE_MINUTES = parseInt(process.env.REAP_STALE_MINUTES || '12', 10)
 
 export async function reapStaleCalls(olderThanMinutes = REAP_STALE_MINUTES): Promise<number> {
   try {

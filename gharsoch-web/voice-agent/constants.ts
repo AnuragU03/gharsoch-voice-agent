@@ -163,6 +163,32 @@ export const CONVERSATION_INACTIVITY_TIMEOUT_SECONDS = 90
 export const INACTIVITY_WATCHDOG_INTERVAL_SECONDS = 5
 export const USER_AWAY_TIMEOUT_SECONDS = 20
 
+// ─── Agent-mute liveness watchdog ──────────────────────────────────────────
+// Detects when the LLM's conversation loop has silently halted — the agent stops
+// speaking while the customer is still on the line. This happened in the Customer
+// call (4 Jul 2026): after line 41 the agent went mute for ~3 min. The existing
+// inactivity watchdog missed it because AgentStateChanged events (internal state
+// transitions) kept resetting lastActivity even though no speech was produced.
+// This watchdog tracks actual SPEECH (AgentState = 'speaking') separately.
+export const AGENT_MUTE_TIMEOUT_SECONDS = parseInt(process.env.VOICE_AGENT_MUTE_TIMEOUT_SECONDS || '30', 10)
+export const AGENT_MUTE_MAX_NUDGES = 3
+
+/** Nudge instruction sent via generateReply to unstick a mute agent. */
+export const MUTE_RECOVERY_PROMPTS: Record<string, string> = {
+  'hi-IN': 'आप कुछ seconds से चुप हैं। Customer अभी भी line पे है — unke last question ka jawab dein ya puchein "और कुछ पूछना था जी?"',
+  'mr-IN': 'तुम्ही काही seconds शांत आहात. Customer अजूनही line वर आहे — त्यांच्या शेवटच्या प्रश्नाला उत्तर द्या किंवा विचारा "आणखी काही विचारायचं होतं का?"',
+  'en-IN': 'You have been silent for several seconds. The customer is still on the line — respond to their last message or ask "Is there anything else I can help you with?"',
+  'hi-EN': 'आप कुछ seconds से चुप हैं। Customer अभी भी line पे है — unke last question ka jawab dein ya puchein "और कुछ पूछना था जी?"',
+}
+
+/** Hard-coded spoken line when generateReply nudges fail — bypasses the LLM entirely. */
+export const MUTE_FALLBACK_LINES: Record<string, string> = {
+  'hi-IN': 'जी माफ़ कीजिए, एक technical issue आ गया था। बताइए, मैं और कैसे मदद कर सकता हूँ?',
+  'mr-IN': 'जी माफ करा, एक technical issue आला होता. बोला, मी आणखी कशी मदत करू?',
+  'en-IN': 'I apologize, there was a brief technical issue. Please go ahead, how can I help you further?',
+  'hi-EN': 'जी sorry, एक technical issue आ गया था। बताइए, और कैसे help कर सकता हूँ?',
+}
+
 // ─── Goodbye detection (deterministic auto-end) ────────────────────────────
 // CRITICAL: only UNAMBIGUOUS sign-offs. Politeness/greeting words (धन्यवाद /
 // thank you / शुक्रिया / namaste / namaskar) are said NORMALLY mid-call — an

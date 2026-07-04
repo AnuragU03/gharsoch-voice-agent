@@ -31,6 +31,8 @@ import { buildTools, type ToolDeps } from './agent'
 import { buildSystemPrompt, type CallType } from './prompt'
 import {
   AGENT_GOODBYE_PHRASES,
+  AGENT_MUTE_MAX_NUDGES,
+  AGENT_MUTE_TIMEOUT_SECONDS,
   CONVERSATION_INACTIVITY_TIMEOUT_SECONDS,
   CUSTOMER_GOODBYE_PHRASES,
   DEFAULT_LANGUAGE,
@@ -40,6 +42,8 @@ import {
   INBOUND_GREETING_TEXTS,
   MANAGED_ROOM_PREFIXES,
   MAX_CALL_DURATION_SECONDS,
+  MUTE_FALLBACK_LINES,
+  MUTE_RECOVERY_PROMPTS,
   SILENCE_PROMPTS,
   USER_AWAY_TIMEOUT_SECONDS,
   WRAPUP_PROMPTS,
@@ -357,6 +361,8 @@ export default defineAgent({
 
     // ── Transcript forwarding + goodbye auto-end ──────────────────────────
     let lastActivity = Date.now()
+    let lastAgentSpeech = Date.now()  // tracks actual TTS playout, NOT internal state changes
+    let lastUserSpeech = Date.now()   // tracks customer STT transcriptions
     let goodbyeTimer: NodeJS.Timeout | null = null
     let silenceTimer: NodeJS.Timeout | null = null
 
@@ -451,11 +457,31 @@ export default defineAgent({
         hangup(2)
       }
     })
-    session.on(voice.AgentSessionEventTypes.AgentStateChanged, () => {
+    session.on(voice.AgentSessionEventTypes.AgentStateChanged, (ev: any) => {
       lastActivity = Date.now()
+      // Only count actual SPEECH as "agent alive" — internal state transitions
+      // (thinking, listening) must NOT reset lastAgentSpeech, otherwise the mute
+      // watchdog's timer keeps resetting even when the agent produces no audio.
+      if (ev?.newState === 'speaking' || ev?.state === 'speaking') {
+        lastAgentSpeech = Date.now()
+      }
     })
     session.on(voice.AgentSessionEventTypes.UserInputTranscribed, () => {
       lastActivity = Date.now()
+      lastUserSpeech = Date.now()
+      // Reset silence counter: the customer spoke, so earlier silences don't
+      // compound. Without this, a customer who had 2 brief natural pauses
+      // earlier gets instantly cut off on the 3rd pause (the counter never reset).
+      silencePrompts = 0
+    })
+
+    // ── Session error handler ─────────────────────────────────────────────
+    // The AgentSession can emit errors (LLM failures, TTS errors) that are
+    // otherwise swallowed. Log them so we can diagnose future mute incidents.
+    // Cast: the SDK's AgentSessionCallbacks type doesn't list 'error', but the
+    // underlying EventEmitter fires it on unhandled pipeline errors.
+    ;(session as any).on('error', (err: any) => {
+      console.error('[voice-agent] session error:', (err as Error)?.message || err)
     })
 
     // ── Max call duration ─────────────────────────────────────────────────
@@ -471,10 +497,11 @@ export default defineAgent({
       hangup(5)
     }, MAX_CALL_DURATION_SECONDS * 1000)
 
-    // ── Participant-presence + inactivity watchdog ────────────────────────
+    // ── Participant-presence + inactivity + agent-mute watchdog ─────────────
     void (async () => {
       await sleep(INACTIVITY_WATCHDOG_INTERVAL_SECONDS * 1000)
       let participantSeen = false
+      let muteNudges = 0
       while (!disconnecting) {
         await sleep(INACTIVITY_WATCHDOG_INTERVAL_SECONDS * 1000)
         if (disconnecting) return
@@ -498,6 +525,54 @@ export default defineAgent({
           console.log(`[voice-agent] no conversation for ${Math.round(idleSeconds)}s — ending call`)
           hangup(2)
           return
+        }
+
+        // ── Agent-mute liveness watchdog ────────────────────────────────
+        // Detects when the LLM's conversation loop has silently halted:
+        // the agent stops speaking while the customer is still connected.
+        // The existing inactivity watchdog misses this because internal
+        // AgentStateChanged events (thinking→listening) keep resetting
+        // lastActivity without producing any speech.
+        const agentSilentSeconds = (Date.now() - lastAgentSpeech) / 1000
+        const customerRecentlySpoke = (Date.now() - lastUserSpeech) / 1000 < 60
+
+        if (agentSilentSeconds >= AGENT_MUTE_TIMEOUT_SECONDS && customerRecentlySpoke && remoteCount > 0) {
+          muteNudges += 1
+          const lang = sarvamTts.currentLanguage
+          console.warn(`[voice-agent] MUTE DETECTED — agent silent ${Math.round(agentSilentSeconds)}s, customer spoke ${Math.round((Date.now() - lastUserSpeech) / 1000)}s ago, nudge ${muteNudges}/${AGENT_MUTE_MAX_NUDGES}`)
+
+          if (muteNudges >= AGENT_MUTE_MAX_NUDGES) {
+            // Too many failed nudges — the session is unrecoverable. End gracefully.
+            console.error(`[voice-agent] ${AGENT_MUTE_MAX_NUDGES} mute nudges failed — ending call with apology`)
+            try {
+              session.say(MUTE_FALLBACK_LINES[lang] || MUTE_FALLBACK_LINES['en-IN']!, { addToChatCtx: false })
+            } catch { /* best-effort */ }
+            hangup(8) // extra delay so the apology line plays out
+            return
+          } else if (muteNudges >= 2) {
+            // Second nudge: bypass LLM with a hard-coded spoken line, then retry LLM
+            console.warn('[voice-agent] LLM nudge may have failed — using fallback say() + retry')
+            try {
+              session.say(MUTE_FALLBACK_LINES[lang] || MUTE_FALLBACK_LINES['en-IN']!, { addToChatCtx: true })
+              lastAgentSpeech = Date.now() // give the LLM another chance
+            } catch { /* best-effort */ }
+            try {
+              session.generateReply({ instructions: MUTE_RECOVERY_PROMPTS[lang] || MUTE_RECOVERY_PROMPTS[DEFAULT_LANGUAGE]! })
+            } catch (err) {
+              console.error('[voice-agent] mute recovery generateReply failed:', (err as Error)?.message)
+            }
+          } else {
+            // First nudge: try generateReply to unstick the LLM
+            try {
+              session.generateReply({ instructions: MUTE_RECOVERY_PROMPTS[lang] || MUTE_RECOVERY_PROMPTS[DEFAULT_LANGUAGE]! })
+              lastAgentSpeech = Date.now() // optimistic reset — if it works, great; if not, next cycle catches it
+            } catch (err) {
+              console.error('[voice-agent] mute recovery generateReply failed:', (err as Error)?.message)
+            }
+          }
+        } else if (agentSilentSeconds < AGENT_MUTE_TIMEOUT_SECONDS) {
+          // Agent spoke recently — reset the nudge counter
+          muteNudges = 0
         }
       }
     })()

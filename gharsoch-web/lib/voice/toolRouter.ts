@@ -767,9 +767,34 @@ function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
+// Per-call search accounting: the LLM loops search_properties when a customer asks
+// for something we don't stock (commercial, another city, a garbled query) — up to
+// 6 identical zero-result searches in the 2-day corpus, which precedes the agent
+// going mute. After a couple of empty searches we STOP the tool and hand the LLM a
+// firm "give the standard line and move on" directive instead of another empty result.
+const searchAttempts = new Map<string, { total: number; consecutiveZero: number }>()
+const MAX_ZERO_SEARCHES = 2
+const MAX_TOTAL_SEARCHES = 4
+
 async function searchProperties(payload: VoiceToolPayload) {
   const db = await getDb()
   const { lead } = await resolveVoiceCallContextCached(payload.voiceCallId, payload.metadata)
+
+  const key = payload.voiceCallId || 'global'
+  const acct = searchAttempts.get(key) || { total: 0, consecutiveZero: 0 }
+  acct.total += 1
+  // Loop breaker: once we've struck out repeatedly, refuse to search again and tell
+  // the LLM exactly what to say. Deterministic — does not rely on the model choosing
+  // to stop (prompt rules alone proved unreliable).
+  if (acct.consecutiveZero >= MAX_ZERO_SEARCHES || acct.total > MAX_TOTAL_SEARCHES) {
+    searchAttempts.set(key, acct)
+    return {
+      found: 0,
+      stop_searching: true,
+      message:
+        "STOP — you have already searched and found nothing for this requirement. Do NOT call search_properties again. Say ONE honest line: we don't have that specific option in the system right now, you'll note it and the broker will follow up / share it during an office visit. Then move the conversation forward (book a visit or wrap up). Never keep re-searching.",
+    }
+  }
 
   const location = payload.args.location || payload.args.location_pref || lead?.location_pref || ''
   const propertyType = payload.args.property_type || payload.args.bhk || ''
@@ -801,9 +826,13 @@ async function searchProperties(payload: VoiceToolPayload) {
     results = await db.collection('properties').find(filter).limit(3).toArray()
   }
   if (!results.length) {
-    return { found: 0, message: 'No matching properties right now. Offer to note their requirement and have the broker follow up.' }
+    acct.consecutiveZero += 1
+    searchAttempts.set(key, acct)
+    return { found: 0, message: 'No matching properties right now. Say we don\'t have that specific option — offer to note the requirement for broker follow-up, or discuss more during an office visit. Do NOT search again for the same thing.' }
   }
 
+  acct.consecutiveZero = 0 // a hit breaks the loop counter
+  searchAttempts.set(key, acct)
   const lines = results.map((p: any) => {
     const priceLakhs = p.price ? `${Math.round(p.price / 100_000)} lakhs` : 'price on request'
     return `${p.title} by ${p.builder || p.builder_name || 'reputed builder'} — ${p.type || ''} in ${p.location || p.city || ''}, around ${priceLakhs}`
@@ -1007,9 +1036,10 @@ export async function dispatchVoiceTool(payload: VoiceToolPayload) {
 async function executeVoiceTool(payload: VoiceToolPayload, toolName: string) {
   let result: any
 
-  // Clear cache when the call ends to avoid stale data in long-running workers
+  // Clear per-call state when the call ends to avoid leaks in long-running workers
   if (toolName === 'end_call') {
     voiceCallContextCache.delete(payload.voiceCallId)
+    searchAttempts.delete(payload.voiceCallId)
   }
 
   switch (toolName) {

@@ -2,7 +2,7 @@ import { AccessToken, RoomServiceClient, SipClient } from 'livekit-server-sdk'
 import type { Room, SIPParticipantInfo } from 'livekit-server-sdk'
 import { ObjectId } from 'mongodb'
 import { getCollection } from '@/lib/mongodb'
-import { startCallRecording } from '@/lib/voiceRecording'
+import { startCallRecording, stopCallRecording } from '@/lib/voiceRecording'
 
 type VoiceOperation = 'triggerOutboundCall' | 'getCallDetails' | 'endCall' | 'listActiveCalls'
 
@@ -705,6 +705,9 @@ export async function endCall(roomName: string, opts?: { logHook?: VoiceLogHook 
       request: { roomName },
     })
 
+    // Stop the egress first so it finalizes the recording deterministically,
+    // then delete the room. Best-effort — never blocks the hangup.
+    await stopCallRecording(roomName)
     await getRoomClient().deleteRoom(roomName)
     await updateCallRecord(roomName, {
       call_status: 'completed',

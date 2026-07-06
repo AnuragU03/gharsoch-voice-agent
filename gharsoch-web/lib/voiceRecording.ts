@@ -4,8 +4,13 @@
  * Restores the Vapi-era `recording_url` feature for the self-owned LiveKit
  * runtime. Vapi hosted recordings itself and we only stored a URL; with
  * LiveKit we own storage, so a server-side audio-only Room Composite Egress
- * writes an OGG straight into Azure Blob (no media ever passes through the
- * Next.js process).
+ * writes an MP4/AAC file straight into Azure Blob (no media ever passes through
+ * the Next.js process).
+ *
+ * Format note: we record MP4 (AAC), NOT OGG. OGG/Opus is unplayable in Safari
+ * and every iOS browser, which surfaced in UAT as "recording not available"
+ * even though the blob uploaded fine. MP4/AAC plays in Safari, iOS, Chrome,
+ * Edge, Firefox and VLC — one universally-retrievable file for TRAI.
  *
  * Gating (graceful no-op, same philosophy as lib/azureBlob.ts local mode):
  *  - AZURE_STORAGE_CONNECTION_STRING absent → recording disabled
@@ -61,13 +66,14 @@ export async function startCallRecording(roomName: string, callDocId: string): P
   if (!isRecordingEnabled()) return
 
   const azure = parseAzureConnectionString(CONNECTION_STRING)!
-  const blobPath = `${roomName}.ogg`
+  // MP4/AAC (not OGG) so the file plays in Safari + iOS as well as Chrome/Edge/Firefox.
+  const blobPath = `${roomName}.mp4`
 
   try {
     const egressClient = new EgressClient(normalizeLiveKitHost(LIVEKIT_URL), LIVEKIT_API_KEY, LIVEKIT_API_SECRET)
 
     const fileOutput = new EncodedFileOutput({
-      fileType: EncodedFileType.OGG,
+      fileType: EncodedFileType.MP4,
       filepath: blobPath,
       output: {
         case: 'azure',
@@ -109,5 +115,40 @@ export async function startCallRecording(roomName: string, callDocId: string): P
     } catch {
       // best-effort status update only
     }
+  }
+}
+
+/**
+ * Explicitly stop the call's egress and mark the recording finalized.
+ *
+ * Egress auto-stops when the room closes, so the blob lands either way — but on
+ * the graceful hangup path we stop it deterministically (faster finalization)
+ * and, more importantly, flip recording_status off the "recording" state it
+ * would otherwise be stuck in forever. Fully best-effort: never throws, never
+ * blocks the hangup.
+ */
+export async function stopCallRecording(roomName: string): Promise<void> {
+  if (!isRecordingEnabled()) return
+  try {
+    const calls = await getCollection('calls')
+    const call = await calls.findOne(
+      { room_name: roomName, egress_id: { $exists: true } },
+      { projection: { egress_id: 1, recording_status: 1 } }
+    )
+    if (!call?.egress_id) return
+
+    const egressClient = new EgressClient(normalizeLiveKitHost(LIVEKIT_URL), LIVEKIT_API_KEY, LIVEKIT_API_SECRET)
+    try {
+      await egressClient.stopEgress(String(call.egress_id))
+    } catch {
+      // egress may already have stopped on room close — that's fine
+    }
+
+    await calls.updateOne(
+      { room_name: roomName },
+      { $set: { recording_status: 'completed', updated_at: new Date() } }
+    )
+  } catch (err) {
+    console.error(`[voiceRecording] stopCallRecording best-effort failed for ${roomName}:`, err instanceof Error ? err.message : err)
   }
 }
